@@ -32,21 +32,53 @@ SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DJANGO_DEBUG", "False").upper()=="TRUE"
 
-ALLOWED_HOSTS = [
-    host for host in os.getenv("DJANGO_ALLOWED_HOSTS", "").split(",") if host
+ALLOWED_HOSTS_ENV = os.getenv("DJANGO_ALLOWED_HOSTS")
+ALLOWED_HOSTS = ALLOWED_HOSTS_ENV.split(",") if ALLOWED_HOSTS_ENV else []
+
+CSRF_TRUSTED_ORIGINS = [
+    "https://*.127.0.0.1",
+    "https://www.omiver.me",
+    "https://omiver.me",
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://localhost:8100",
+    "http://localhost",
+    "https://localhost",
+    "capacitor://localhost",
 ]
 
-CSRF_TRUSTED_ORIGINS = ["https://*.127.0.0.1","https://www.omiver.me", "http://localhost:3000", "http://localhost:5173"]
+_csrf_env = os.getenv("CSRF_TRUSTED_ORIGINS")
+if _csrf_env:
+    CSRF_TRUSTED_ORIGINS.extend([o.strip() for o in _csrf_env.split(",") if o.strip() and o.strip() not in CSRF_TRUSTED_ORIGINS])
 
 CORS_ALLOW_ALL_ORIGINS = os.getenv("CORS_ALLOW_ALL_ORIGINS", "False").upper()=="TRUE"
-CORS_ALLOWED_ORIGIN = [
-        "https://www.omiver.me",
-        "https://omiver.me",
-        "http://localhost:3000",
-        "http://localhost:5173",
-        ]
+CORS_ALLOWED_ORIGINS = [
+    "https://www.omiver.me",
+    "https://omiver.me",
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://localhost:8100",
+    "http://localhost",
+    "https://localhost",
+    "capacitor://localhost",
+]
+
+_cors_env = os.getenv("CORS_ALLOWED_ORIGINS")
+if _cors_env:
+    CORS_ALLOWED_ORIGINS.extend([o.strip() for o in _cors_env.split(",") if o.strip() and o.strip() not in CORS_ALLOWED_ORIGINS])
+
 CORS_ALLOW_CREDENTIALS = True
 
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+
+DJANGO_SECURE = os.getenv("DJANGO_SECURE", str(not DEBUG)).upper() == "TRUE"
+SESSION_COOKIE_SECURE = DJANGO_SECURE
+CSRF_COOKIE_SECURE = DJANGO_SECURE
+SECURE_SSL_REDIRECT = DJANGO_SECURE
+SECURE_HSTS_SECONDS = 31536000 if DJANGO_SECURE else 0
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 # Application definition
 
 INSTALLED_APPS = [
@@ -191,6 +223,17 @@ REST_FRAMEWORK = {
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "100/day",
+        "user": "1000/day",
+        "password_recovery": "5/hour",
+        # Free goods attract automation; keep the claim endpoint tight.
+        "complimentary_order": "5/hour",
+    },
 }
 
 SPECTACULAR_SETTINGS = {
@@ -216,10 +259,11 @@ COMPONENTS = ComponentsSettings(
     #    context_behavior="isolated",  # "django" | "isolated"
 )
 
-EMAIL_HOST = os.getenv("EMAIL_HOST", "omiver.me")
-EMAIL_PORT = os.getenv("EMAIL_PORT")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT") or "587")
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
-STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
-
 EMAIL_USE_TLS = True
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL") or EMAIL_HOST_USER or "noreply@omiver.me"
+SERVER_EMAIL = DEFAULT_FROM_EMAIL
+STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")

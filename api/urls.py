@@ -6,6 +6,9 @@ urlpatterns = [
     # meal plan api
     path("mealPlan", views.meal_plan, name="meal_plan"),
     path("mealPlan/generate/<int:client_id>",views.generate_mealPlan,name="generate_mealPlan"),
+    path("mealPlan/<int:pk>/update-items", views.update_meal_plan_items, name="update_meal_plan_items"),
+    path("mealPlan/<int:pk>/reprompt", views.reprompt_meal_item, name="reprompt_meal_item"),
+    path("exercise-plans", views.list_exercise_plans, name="list_exercise_plans"),
     # client api
     path("client", views.create_client, name="create_client"),
     path("client/<int:pk>", views.client_handler, name="client_handler"),
@@ -25,9 +28,8 @@ urlpatterns = [
     # password reset via API for SPA
     path("password-reset", views.password_reset_request, name="password_reset_request"),
     path("password-reset/confirm", views.password_reset_confirm, name="password_reset_confirm"),
-    path("password-recovery/question", views.get_security_question, name="get_security_question"),
-    path("password-recovery/verify-answer", views.verify_security_question_answer, name="verify_security_question_answer"),
-    path("password-recovery/reset-with-token", views.reset_password_with_token, name="reset_password_with_token"),
+    path("password-recovery/send-temp-password", views.send_temporary_password, name="send_temporary_password"),
+    path("password-recovery/reset-with-temp-password", views.reset_password_with_temp_password, name="reset_password_with_temp_password"),
     # test kits
     path("kits", views.list_kits, name="list_kits"),
     # orders & shipping tracking
@@ -40,6 +42,7 @@ urlpatterns = [
     # checkout & purchases
     path("checkout", views.checkout, name="checkout"),
     path("create-payment-intent", views.create_payment_intent, name="create_payment_intent"),
+    path("complimentary-order", views.create_complimentary_order, name="complimentary_order"),
     path("confirm-payment", views.confirm_payment, name="confirm_payment"),
     path("stripe-webhook", views.stripe_webhook, name="stripe_webhook"),
 
@@ -61,16 +64,26 @@ urlpatterns = [
     path("provider/patients", views.get_provider_patients, name="get_provider_patients"),
     # recommendations & AI draft workflow
     path("recommendations", views.get_recommendations, name="get_recommendations"),
+    path("recommendations/<int:pk>/pdf", views.download_recommendation_pdf, name="download_recommendation_pdf"),
     path("recommendations/<int:pk>/feedback", views.submit_doctor_feedback_api, name="submit_doctor_feedback_api"),
     path("recommendations/<int:pk>/approve", views.approve_recommendation_api, name="approve_recommendation_api"),
     path("recommendations/generate", views.generate_recommendation_draft_api, name="generate_recommendation_draft_api"),
+    path("ai/chat", views.ai_chat_api, name="ai_chat_api"),
+    path("ai/plan", views.generate_ai_plan_api, name="generate_ai_plan_api"),
+    path("biomarker-reports/<int:pk>/pdf", views.download_biomarker_report_pdf, name="download_biomarker_report_pdf"),
     # pricing
     path("pricing/tiers", views.get_all_pricing_tiers, name="get_all_pricing_tiers"),
     path("pricing/tiers/<int:kit_id>", views.get_kit_pricing_tiers, name="get_kit_pricing_tiers"),
 
     # commissions (removed)
 
-    # KitCollection Endpoints
+    # KitCollection Endpoints & Step-by-step APIs
+    path("collection/progress", views.collection_progress, name="collection_progress"),
+    path("collection/step1-link", views.collection_step1_link, name="collection_step1_link"),
+    path("collection/step2-collect", views.collection_step2_collect, name="collection_step2_collect"),
+    path("collection/step2-pouch", views.collection_step2_pouch, name="collection_step2_pouch"),
+    path("collection/step3-prepare", views.collection_step3_prepare, name="collection_step3_prepare"),
+    path("collection/step4-ship", views.collection_step4_ship, name="collection_step4_ship"),
     path("collection/<int:order_id>", views.get_kit_collection, name="get_kit_collection"),
     path("collection/scan", views.collection_scan, name="collection_scan"),
     path("collection/log", views.collection_log, name="collection_log"),
@@ -80,4 +93,8 @@ urlpatterns = [
     # Vendor Endpoints
     path("vendor/receive", views.vendor_receive_kit, name="vendor_receive_kit"),
     path("vendor/finish", views.vendor_finish_kit, name="vendor_finish_kit"),
+    path("notifications", views.list_notifications, name="list_notifications"),
+    path("notifications/<int:pk>/read", views.mark_notification_read, name="mark_notification_read"),
+    path("notifications/read-all", views.mark_all_notifications_read, name="mark_all_notifications_read"),
+
 ]

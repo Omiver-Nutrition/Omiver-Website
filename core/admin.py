@@ -8,7 +8,8 @@ from django.utils.html import format_html
 from .models import (
     Client, TestKit, Order, KitBarcodeAssignment, DeliveryEvent, ShippingInfo, PaymentInfo, BillingAddress, Purchase, ShippingAddress,
     DietLog, ExerciseLog,
-    Biomarker, BiomarkerTest, BiomarkerResult, KitCollection, BiomarkerReport,
+    Biomarker, BiomarkerTest, BiomarkerResult, KitCollection, BiomarkerReport, ExercisePlan,
+    Notification,
 )
 
 
@@ -18,12 +19,12 @@ class DeliveryEventInline(admin.TabularInline):
     readonly_fields = ("timestamp",)
 
 
-#@admin.register(Client)
-#class ClientAdmin(admin.ModelAdmin):
-#    list_display = ("id", "email", "first_name", "last_name", "type", "created_at")
-#    search_fields = ("email", "first_name", "last_name", "referral_code")
-#    list_filter = ("type", "created_at")
-#    raw_id_fields = ("user", "referred_by")
+@admin.register(Client)
+class ClientAdmin(admin.ModelAdmin):
+    list_display = ("id", "email", "type", "created_at")
+    search_fields = ("email", "referral_code")
+    list_filter = ("type", "created_at")
+    raw_id_fields = ("user", "referred_by")
 
 
 class BillingAddressInline(admin.StackedInline):
@@ -46,108 +47,69 @@ class TestKitAdmin(admin.ModelAdmin):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ("order_number", "client", "test_kit", "status", "tracking_number", "order_date")
-    list_filter = ("status",)
+    # `status` is a derived property now, so it cannot be used in list_filter
+    # (admin.E116) and needs a display method to get a sortable-looking column.
+    list_display = ("order_number", "client", "test_kit", "current_status", "tracking_number", "order_date")
+    list_filter = ("delivery_events__event_type",)
     search_fields = ("order_number", "tracking_number")
     raw_id_fields = ("client",)
     inlines = [DeliveryEventInline]
     actions = [
-        "mark_as_confirmed",
         "mark_as_shipped",
         "mark_as_in_transit",
         "mark_as_out_for_delivery",
         "mark_as_delivered",
+        "mark_as_sample_shipped",
+        "mark_as_sample_delivered",
         "mark_as_cancelled",
     ]
 
-    def _set_status_with_event(self, request, queryset, status, title, description, event_type=None, completed=False):
-        event_type = event_type or status
-        updated = 0
+    @admin.display(description="Status")
+    def current_status(self, obj):
+        return obj.get_status_display()
 
+    def _record_event(self, request, queryset, event_type, title, description):
+        updated = 0
         with transaction.atomic():
             for order in queryset:
-                order.status = status
-                order.save(update_fields=["status", "updated_at"])
-
-                DeliveryEvent.objects.create(
-                    order=order,
-                    event_type=event_type,
-                    title=title,
-                    description=description,
-                    is_completed=completed,
-                )
-                order.delivery_events.exclude(event_type=event_type).update(is_completed=True)
+                order.record_event(event_type, title=title, description=description)
                 updated += 1
 
         self.message_user(request, f"Updated {updated} order(s) to {title.lower()}.")
 
-    @admin.action(description="Mark selected orders as confirmed")
-    def mark_as_confirmed(self, request, queryset):
-        self._set_status_with_event(
-            request,
-            queryset,
-            "CONFIRMED",
-            "Order Confirmed",
-            "Your order has been confirmed",
-            event_type="ORDER_PLACED",
-            completed=True,
-        )
-
-    @admin.action(description="Mark selected orders as shipped")
+    @admin.action(description="Mark selected orders as shipped to customer")
     def mark_as_shipped(self, request, queryset):
-        self._set_status_with_event(
-            request,
-            queryset,
-            "SHIPPED",
-            "Shipped",
-            "Your order has shipped",
-            completed=True,
-        )
+        self._record_event(request, queryset, "SHIPPED", "Shipped", "Your kit has shipped")
 
     @admin.action(description="Mark selected orders as in transit")
     def mark_as_in_transit(self, request, queryset):
-        self._set_status_with_event(
-            request,
-            queryset,
-            "IN_TRANSIT",
-            "In Transit",
-            "Your order is in transit",
-            completed=True,
-        )
+        self._record_event(request, queryset, "IN_TRANSIT", "In Transit", "Your kit is in transit")
 
     @admin.action(description="Mark selected orders as out for delivery")
     def mark_as_out_for_delivery(self, request, queryset):
-        self._set_status_with_event(
-            request,
-            queryset,
-            "OUT_FOR_DELIVERY",
-            "Out for Delivery",
-            "Your order is out for delivery",
-            completed=True,
+        self._record_event(request, queryset, "OUT_FOR_DELIVERY", "Out for Delivery", "Your kit is out for delivery")
+
+    @admin.action(description="Mark selected orders as delivered to customer")
+    def mark_as_delivered(self, request, queryset):
+        self._record_event(request, queryset, "DELIVERED", "Delivered", "Your kit has been delivered")
+
+    @admin.action(description="Mark selected orders as sample shipped to lab")
+    def mark_as_sample_shipped(self, request, queryset):
+        self._record_event(
+            request, queryset, "SAMPLE_SHIPPED", "Sample Shipped",
+            "Sample dropped off and in transit to laboratory",
         )
 
-    @admin.action(description="Mark selected orders as delivered")
-    def mark_as_delivered(self, request, queryset):
-        self._set_status_with_event(
-            request,
-            queryset,
-            "DELIVERED",
-            "Delivered",
-            "Your order has been delivered",
-            completed=True,
+    @admin.action(description="Mark selected orders as sample received by lab")
+    def mark_as_sample_delivered(self, request, queryset):
+        self._record_event(
+            request, queryset, "SAMPLE_DELIVERED", "Sample Delivered",
+            "Your sample has arrived at the laboratory",
         )
 
     @admin.action(description="Mark selected orders as cancelled")
     def mark_as_cancelled(self, request, queryset):
-        self._set_status_with_event(
-            request,
-            queryset,
-            "CANCELLED",
-            "Order Cancelled",
-            "Your order has been cancelled",
-            event_type="ORDER_PLACED",
-            completed=False,
-        )
+        self._record_event(request, queryset, "CANCELLED", "Order Cancelled", "Your order has been cancelled")
 
 
 @admin.register(KitBarcodeAssignment)
@@ -432,9 +394,9 @@ class BiomarkerTestAdmin(admin.ModelAdmin):
                             collection.status = "FINISHED"
                             collection.save(update_fields=["status", "updated_at"])
 
-                        if order:
-                            order.status = "FINISHED"
-                            order.save(update_fields=["status", "updated_at"])
+                        if order and order.status != "SAMPLE_DELIVERED":
+                            # Results exist for this barcode, so the lab has the sample.
+                            order.record_event("SAMPLE_DELIVERED")
 
                 triggered_count = 0
                 for tid in tests_to_trigger:
@@ -474,4 +436,64 @@ class KitCollectionAdmin(admin.ModelAdmin):
 class BiomarkerReportAdmin(admin.ModelAdmin):
     list_display = ("primary_id", "client", "created_at")
     list_filter = ("created_at",)
-    search_fields = ("client__email", "client__first_name", "client__last_name", "report")
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    list_display = ("id", "recipient", "title", "kind", "is_read", "created_at")
+    list_filter = ("kind", "is_read", "created_at")
+    search_fields = ("recipient__email", "title", "body")
+    autocomplete_fields = ("recipient", "created_by")
+    readonly_fields = ("created_at", "updated_at", "read_at")
+    actions = ["mark_as_read", "mark_as_unread"]
+
+    def mark_as_read(self, request, queryset):
+        updated = queryset.filter(is_read=False).update(is_read=True, read_at=timezone.now())
+        self.message_user(request, f"Marked {updated} notification(s) as read.")
+
+    def mark_as_unread(self, request, queryset):
+        updated = queryset.filter(is_read=True).update(is_read=False, read_at=None)
+        self.message_user(request, f"Marked {updated} notification(s) as unread.")
+
+    def get_urls(self):
+        urls = super().get_urls()
+        from django import forms
+        from django.shortcuts import redirect, render
+        from django.contrib import messages as _messages
+        from core.notifications import notify_clients
+
+        def _send_view(request):
+            if request.method == "POST":
+                title = request.POST.get("title", "").strip()
+                body = request.POST.get("body", "").strip()
+                kind = request.POST.get("kind", "general")
+                audience = request.POST.get("audience", "individual")
+                if not title or not body:
+                    _messages.error(request, "Title and body are required.")
+                    return redirect("admin:core_notification_send")
+                if audience == "individual":
+                    clients = Client.objects.filter(type="INDIVIDUAL")
+                elif audience == "provider":
+                    clients = Client.objects.filter(type="PROVIDER")
+                elif audience == "selected":
+                    ids = [int(x) for x in request.POST.getlist("clients") if x.isdigit()]
+                    clients = Client.objects.filter(pk__in=ids)
+                else:
+                    clients = Client.objects.all()
+                sent = notify_clients(clients, title, body, kind=kind, created_by=request.user, send_email=bool(request.POST.get("send_email")))
+                _messages.success(request, f"Sent {sent} notification(s).")
+                return redirect("admin:core_notification_changelist")
+
+            class _SendForm(forms.Form):
+                title = forms.CharField(max_length=200)
+                body = forms.CharField(widget=forms.Textarea)
+                kind = forms.ChoiceField(choices=Notification.KIND_CHOICES)
+                audience = forms.ChoiceField(choices=[("individual", "All INDIVIDUAL"), ("provider", "All PROVIDER"), ("selected", "Selected clients"), ("all", "All clients")])
+                clients = forms.ModelMultipleChoiceField(queryset=Client.objects.all(), required=False, widget=forms.SelectMultiple(attrs={"size": 12}))
+                send_email = forms.BooleanField(required=False, help_text="Also email each recipient via SMTP (noreply@omiver.me)")
+
+            context = {**self.admin_site.each_context(request), "title": "Send notification", "form": _SendForm(), "opts": self.model._meta}
+            return render(request, "admin/send_notification.html", context)
+
+        urls = [path("send/", self.admin_site.admin_view(_send_view), name="core_notification_send")] + urls
+        return urls
