@@ -231,6 +231,7 @@ REST_FRAMEWORK = {
         "anon": "100/day",
         "user": "1000/day",
         "password_recovery": "5/hour",
+        "password_change": "10/hour",
         # Free goods attract automation; keep the claim endpoint tight.
         "complimentary_order": "5/hour",
     },
@@ -266,4 +267,5 @@ EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
 EMAIL_USE_TLS = True
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL") or EMAIL_HOST_USER or "noreply@omiver.me"
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
+FRONTEND_URL = (os.getenv("FRONTEND_URL") or "https://www.omiver.me/app").rstrip("/")
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
