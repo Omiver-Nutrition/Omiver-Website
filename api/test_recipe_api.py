@@ -149,3 +149,84 @@ class RecipeApiTests(SimpleTestCase):
         self.assertEqual(len(meal["ingredients"]), 2)
         self.assertEqual(meal["ingredients"][0]["item"], "Salmon")
         self.assertGreaterEqual(len(meal["steps"]), 2)
+
+
+    def test_rejects_milk_wheat_fish_pasta_and_plurals_without_false_positives(self):
+        mock_pasta = {
+            "idMeal": "52835",
+            "strMeal": "Fettuccine Alfredo",
+            "strCategory": "Pasta",
+            "strArea": "Italian",
+            "strMealThumb": "https://www.themealdb.com/images/media/meals/pasta.jpg",
+            "strSource": "https://example.com/pasta",
+            "strYoutube": "",
+            "strIngredient1": "Fettuccine", "strMeasure1": "200g",
+            "strIngredient2": "Parmigiano-Reggiano", "strMeasure2": "50g",
+            "strIngredient3": "Butter", "strMeasure3": "2 tbsp",
+        }
+        mock_prawns = {
+            "idMeal": "52951",
+            "strMeal": "Garlic King Prawns Pasta",
+            "strCategory": "Starter",
+            "strArea": "Spanish",
+            "strMealThumb": "https://www.themealdb.com/images/media/meals/prawns.jpg",
+            "strSource": "https://example.com/prawns",
+            "strYoutube": "",
+            "strIngredient1": "King Prawns", "strMeasure1": "300g",
+        }
+        mock_eggplant = {
+            "idMeal": "52908",
+            "strMeal": "Roasted Eggplant Butternut Bowl",
+            "strCategory": "Vegan",
+            "strArea": "Mediterranean",
+            "strMealThumb": "https://www.themealdb.com/images/media/meals/eggplant.jpg",
+            "strSource": "https://example.com/eggplant",
+            "strYoutube": "",
+            "strIngredient1": "Eggplant", "strMeasure1": "1",
+            "strIngredient2": "Butternut Squash", "strMeasure2": "200g",
+            "strIngredient3": "Nutmeg", "strMeasure3": "1/4 tsp",
+        }
+
+        resp_pasta = MagicMock(status_code=200)
+        resp_pasta.json.return_value = {"meals": [mock_pasta]}
+        with patch("api.recipe_api.requests.get", return_value=resp_pasta):
+            self.assertIsNone(recipe_api.search_recipe_for_meal(
+                {"title": "Fettuccine Alfredo", "recipe_query": "fettuccine"},
+                allergies="milk",
+            ))
+            recipe_api.clear_recipe_cache()
+            self.assertIsNone(recipe_api.search_recipe_for_meal(
+                {"title": "Fettuccine Alfredo", "recipe_query": "fettuccine"},
+                allergies="wheat",
+            ))
+            recipe_api.clear_recipe_cache()
+            self.assertIsNone(recipe_api.search_recipe_for_meal(
+                {"title": "Fettuccine Alfredo", "recipe_query": "fettuccine"},
+                dietary_preferences="gluten-free",
+            ))
+
+        resp_prawns = MagicMock(status_code=200)
+        resp_prawns.json.return_value = {"meals": [mock_prawns]}
+        with patch("api.recipe_api.requests.get", return_value=resp_prawns):
+            recipe_api.clear_recipe_cache()
+            self.assertIsNone(recipe_api.search_recipe_for_meal(
+                {"title": "Garlic King Prawns", "recipe_query": "prawns"},
+                dietary_preferences="vegetarian",
+            ))
+            recipe_api.clear_recipe_cache()
+            self.assertIsNone(recipe_api.search_recipe_for_meal(
+                {"title": "Garlic King Prawns", "recipe_query": "prawns"},
+                allergies="fish",
+            ))
+
+        # Word-boundary check: eggplant/butternut/nutmeg must NOT be false-rejected by egg/nut allergies
+        resp_eg = MagicMock(status_code=200)
+        resp_eg.json.return_value = {"meals": [mock_eggplant]}
+        with patch("api.recipe_api.requests.get", return_value=resp_eg):
+            recipe_api.clear_recipe_cache()
+            rec = recipe_api.search_recipe_for_meal(
+                {"title": "Roasted Eggplant Butternut Bowl", "recipe_query": "eggplant"},
+                allergies="egg, nuts",
+            )
+            self.assertIsNotNone(rec)
+            self.assertEqual(rec["external_id"], "52908")

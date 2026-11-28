@@ -290,3 +290,87 @@ class ScheduleApiTests(TestCase):
         mon49 = w49["days"][0]
         self.assertFalse(mon49["meals"][0]["completed"])
         self.assertFalse(mon49["workout"]["completed"])
+
+
+    def test_weekly_generation_avoids_llm_timeout_cascade_and_handles_malformed_macros(self):
+        # 1. When LLM_SERVICE_URL /api/generate-plan fails, do NOT re-call /api/llm/json
+        called_urls = []
+
+        def fake_post(url, *args, **kwargs):
+            called_urls.append(url)
+            raise TimeoutError("upstream timeout")
+
+        with patch("api.llm_engine.LLM_SERVICE_URL", "http://llm:8501"), \
+             patch("api.llm_engine.OPENAI_API_KEY", None), \
+             patch("api.llm_engine.GEMINI_API_KEY", None), \
+             patch("api.llm_engine.requests.post", side_effect=fake_post):
+            plan = generate_structured_plan(
+                {"weight": 170, "height": 70, "age": 30, "gender": "male", "dietary_preferences": "pescatarian, dairy-free", "allergies": "nuts, shellfish"},
+                [],
+                [],
+                weekly=True,
+            )
+        self.assertEqual(len(called_urls), 1)
+        self.assertTrue(called_urls[0].endswith("/api/generate-plan"))
+
+        # Check fallback respects pescatarian + dairy-free + nut/shellfish allergies
+        all_text = " ".join(
+            f"{m['title']} {m['suggestion']} {' '.join(i['item'] for i in m['ingredients'])}"
+            for d in plan["dietary_recommendations"]["weekly_meal_plan"]
+            for m in d["meals"]
+        ).lower()
+        for forbidden in ("chicken", "turkey", "beef", "steak", "shrimp", "walnut", "almond", "pistachio", "yogurt", "feta", "parmesan", "cottage cheese"):
+            self.assertNotIn(forbidden, all_text)
+
+        # 2. Malformed string macros ("35g", "N/A") and explicit null exercise_recommendations
+        bad_llm_json = {
+            "dietary_recommendations": {
+                "summary": "Ok",
+                "weekly_meal_plan": [
+                    {
+                        "day": "Monday",
+                        "meals": [
+                            {
+                                "meal": "Breakfast",
+                                "title": "Oats",
+                                "estimated_calories": "450 kcal",
+                                "macros": {"protein_g": "30g", "carb_g": "N/A", "fat_g": "12g"},
+                            }
+                        ],
+                    }
+                ],
+            },
+            "exercise_recommendations": None,
+        }
+        with patch("api.llm_engine.LLM_SERVICE_URL", ""), \
+             patch("api.llm_engine.call_llm_json", return_value=bad_llm_json):
+            plan2 = generate_structured_plan({"weight": 170, "height": 70, "age": 30, "gender": "male"}, [], [], weekly=True)
+        b = plan2["dietary_recommendations"]["weekly_meal_plan"][0]["meals"][0]
+        self.assertEqual(b["macros"]["protein_g"], 30)
+        self.assertEqual(len(plan2["exercise_recommendations"]["weekly_exercise_plan"]), 7)
+
+    def test_generate_schedule_truncates_long_frequency_and_passes_approved_notes(self):
+        Recommendation.objects.create(
+            client=self.client_obj,
+            status="APPROVED",
+            doctor_notes="Keep sodium under 2000mg.",
+        )
+        long_freq = "4 to 5 structured sessions per week combining Zone 2 cardio, progressive compound resistance training, and daily mobility work"
+        self.assertGreater(len(long_freq), 100)
+        captured = {}
+
+        def fake_gen(profile, abnormal, all_m, user_role="regular", doctor_feedback=None, weekly=False):
+            captured["doctor_feedback"] = doctor_feedback
+            plan = generate_structured_plan(profile, abnormal, all_m, user_role=user_role, doctor_feedback=doctor_feedback, weekly=True)
+            plan["exercise_recommendations"]["frequency"] = long_freq
+            return plan
+
+        with patch("api.llm_engine.LLM_SERVICE_URL", ""), \
+             patch("api.llm_engine.call_llm_json", return_value=None), \
+             patch("api.llm_engine.generate_structured_plan", side_effect=fake_gen), \
+             patch("api.recipe_api.enrich_weekly_meals", side_effect=lambda days, **kw: days):
+            resp = self.api.post("/api/schedule/generate", {"client_id": self.client_obj.id}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(captured["doctor_feedback"], "Keep sodium under 2000mg.")
+        ep = ExercisePlan.objects.get(pk=resp.json()["exercise_plan_id"])
+        self.assertLessEqual(len(ep.frequency), 100)

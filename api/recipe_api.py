@@ -38,29 +38,46 @@ _MEAT_CATEGORIES = {"beef", "chicken", "goat", "lamb", "pork"}
 _ANIMAL_CATEGORIES = _MEAT_CATEGORIES | {"seafood"}
 
 _MEAT_TERMS = {
-    "bacon", "beef", "brisket", "chicken", "chorizo", "duck", "goat", "ham",
-    "lamb", "meat", "meatball", "pancetta", "pepperoni", "pork", "prosciutto",
-    "salami", "sausage", "steak", "turkey", "veal", "venison",
+    "bacon", "beef", "brisket", "chicken", "chickens", "chorizo", "duck",
+    "goat", "ham", "lamb", "meat", "meatball", "meatballs", "pancetta",
+    "pepperoni", "pork", "prosciutto", "salami", "sausage", "sausages",
+    "steak", "steaks", "turkey", "veal", "venison",
 }
 _SEAFOOD_TERMS = {
-    "anchovy", "clam", "cod", "crab", "fish", "haddock", "halibut", "lobster",
-    "mackerel", "mussel", "oyster", "prawn", "salmon", "sardine", "scallop",
-    "shrimp", "squid", "tilapia", "trout", "tuna",
+    "anchovies", "anchovy", "clam", "clams", "cod", "crab", "crabs", "fish",
+    "haddock", "halibut", "lobster", "lobsters", "mackerel", "mussel",
+    "mussels", "oyster", "oysters", "prawn", "prawns", "salmon", "sardine",
+    "sardines", "scallop", "scallops", "seafood", "shrimp", "shrimps",
+    "squid", "tilapia", "trout", "tuna",
 }
-_DAIRY_EGG_HONEY_TERMS = {
-    "butter", "buttermilk", "cheese", "cream", "egg", "eggs", "feta", "ghee",
-    "honey", "milk", "mozzarella", "parmesan", "ricotta", "whey", "yogurt",
-    "yoghurt",
+_SHELLFISH_TERMS = {
+    "clam", "clams", "crab", "crabs", "lobster", "lobsters", "mussel",
+    "mussels", "oyster", "oysters", "prawn", "prawns", "scallop", "scallops",
+    "shellfish", "shrimp", "shrimps", "squid",
 }
+_EGG_TERMS = {"aioli", "egg", "eggs", "mayo", "mayonnaise"}
 _DAIRY_TERMS = {
-    "butter", "buttermilk", "cheese", "cream", "feta", "ghee", "milk",
-    "mozzarella", "parmesan", "ricotta", "whey", "yogurt", "yoghurt",
+    "brie", "butter", "buttermilk", "casein", "cheddar", "cheese", "cheeses",
+    "cream", "creme", "dairy", "feta", "ghee", "gruyere", "halloumi",
+    "lactose", "mascarpone", "milk", "mozzarella", "paneer", "parmesan",
+    "parmigiano", "pecorino", "ricotta", "whey", "yoghurt", "yogurt",
 }
+_DAIRY_EGG_HONEY_TERMS = _DAIRY_TERMS | _EGG_TERMS | {"honey"}
 _GLUTEN_TERMS = {
-    "barley", "bread", "breadcrumb", "breadcrumbs", "couscous", "flour",
-    "noodle", "noodles", "pasta", "rye", "seitan", "semolina", "spaghetti",
-    "tortilla", "udon", "wheat",
+    "baguette", "barley", "bread", "breadcrumb", "breadcrumbs", "couscous",
+    "crouton", "croutons", "farro", "fettuccine", "flour", "gluten",
+    "lasagna", "lasagne", "linguine", "macaroni", "naan", "noodle", "noodles",
+    "orzo", "pasta", "pastry", "penne", "pita", "rigatoni", "rye", "seitan",
+    "semolina", "sourdough", "spaghetti", "tagliatelle", "tortilla",
+    "tortillas", "udon", "wheat",
 }
+_NUT_TERMS = {
+    "almond", "almonds", "cashew", "cashews", "hazelnut", "hazelnuts",
+    "macadamia", "nut", "nuts", "peanut", "peanuts", "pecan", "pecans",
+    "pistachio", "pistachios", "walnut", "walnuts",
+}
+_SOY_TERMS = {"edamame", "miso", "soy", "soya", "tamari", "tempeh", "tofu"}
+_SESAME_TERMS = {"sesame", "tahini"}
 
 
 def clear_recipe_cache() -> None:
@@ -163,8 +180,8 @@ def _violates_constraints(
     category = str(candidate.get("strCategory") or "").strip().lower()
     title_text = str(candidate.get("strMeal") or "").lower()
     ing_names = [item["item"].lower() for item in _extract_candidate_ingredients(candidate)]
-    combined_words = set(re.findall(r"[a-z]+", " ".join([title_text] + ing_names)))
     combined_str = " ".join([title_text] + ing_names)
+    combined_words = set(re.findall(r"[a-z]+", combined_str))
 
     diet = (dietary_preferences or "").lower()
     if "vegan" in diet:
@@ -186,24 +203,50 @@ def _violates_constraints(
             return True
 
     if "gluten-free" in diet or "gluten free" in diet or "celiac" in diet:
-        if combined_words & _GLUTEN_TERMS:
+        if category == "pasta" or (combined_words & _GLUTEN_TERMS) or "soy sauce" in combined_str:
             return True
 
     allergen_tokens = _parse_allergen_tokens(allergies)
     for token in allergen_tokens:
-        if token in combined_words or token in combined_str:
-            return True
-        if token in ("nut", "nuts", "treenut") and any(
-            n in combined_str for n in ("almond", "walnut", "cashew", "pecan", "pistachio", "hazelnut", "peanut")
-        ):
-            return True
-        if token == "shellfish" and any(
-            s in combined_str for s in ("shrimp", "prawn", "crab", "lobster", "mussel", "clam", "oyster", "scallop")
-        ):
-            return True
-        if token == "dairy" and (combined_words & _DAIRY_TERMS):
-            return True
-        if token == "gluten" and (combined_words & _GLUTEN_TERMS):
+        if token in ("dairy", "milk", "lactose", "casein"):
+            if combined_words & _DAIRY_TERMS:
+                return True
+            continue
+        if token in ("gluten", "wheat"):
+            if category == "pasta" or (combined_words & _GLUTEN_TERMS) or "soy sauce" in combined_str:
+                return True
+            continue
+        if token in ("fish", "seafood"):
+            if category == "seafood" or (combined_words & _SEAFOOD_TERMS):
+                return True
+            continue
+        if token == "shellfish":
+            if combined_words & _SHELLFISH_TERMS:
+                return True
+            continue
+        if token in ("egg", "eggs"):
+            if combined_words & _EGG_TERMS:
+                return True
+            continue
+        if token in ("nut", "nuts", "treenut"):
+            if combined_words & _NUT_TERMS:
+                return True
+            continue
+        if token in ("peanut", "peanuts"):
+            if combined_words & {"peanut", "peanuts"}:
+                return True
+            continue
+        if token in ("soy", "soya"):
+            if combined_words & _SOY_TERMS:
+                return True
+            continue
+        if token == "sesame":
+            if combined_words & _SESAME_TERMS:
+                return True
+            continue
+
+        # Default: whole-word matching (prevents false matches like "egg" in "eggplant" or "nut" in "butternut")
+        if token in combined_words or f"{token}s" in combined_words:
             return True
 
     return False

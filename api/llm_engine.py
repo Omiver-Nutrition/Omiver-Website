@@ -8,6 +8,7 @@ import os
 import json
 import logging
 import re
+import time
 import requests
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import date
@@ -56,74 +57,95 @@ def query_pinecone_rag(query_text: str, k: int = 3) -> str:
         return ""
 
 
-def call_llm_json(prompt: str, system_message: str = "") -> Optional[Dict[str, Any]]:
+def call_llm_json(
+    prompt: str,
+    system_message: str = "",
+    *,
+    skip_microservice: bool = False,
+    deadline: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
     """
     Calls the configured LLM (omiverLLM service / OpenAI / NVIDIA / Gemini) and parses strict JSON.
+    Respects an optional wall-clock deadline so Gunicorn worker timeouts are never exceeded.
     """
+    def _remaining(default_timeout: float) -> Optional[float]:
+        if deadline is None:
+            return default_timeout
+        rem = deadline - time.monotonic()
+        if rem <= 1.0:
+            return None
+        return min(default_timeout, rem)
+
     # 0. Try omiverLLM microservice
-    if LLM_SERVICE_URL:
-        try:
-            resp = requests.post(
-                f"{LLM_SERVICE_URL}/api/llm/json",
-                json={"prompt": prompt, "system_message": system_message},
-                timeout=30,
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                if "result" in data and isinstance(data["result"], dict):
-                    return data["result"]
-        except Exception as e:
-            logger.warning(f"omiverLLM microservice /api/llm/json call skipped/failed: {e}")
+    if LLM_SERVICE_URL and not skip_microservice:
+        t = _remaining(30.0)
+        if t is not None:
+            try:
+                resp = requests.post(
+                    f"{LLM_SERVICE_URL}/api/llm/json",
+                    json={"prompt": prompt, "system_message": system_message},
+                    timeout=t,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if "result" in data and isinstance(data["result"], dict):
+                        return data["result"]
+            except Exception as e:
+                logger.warning(f"omiverLLM microservice /api/llm/json call skipped/failed: {e}")
 
     # 1. Try OpenAI / NVIDIA compatible endpoint
     if OPENAI_API_KEY:
-        try:
-            base_url = OPENAI_BASE_URL or "https://api.openai.com/v1"
-            if not base_url.endswith("/chat/completions"):
-                endpoint = f"{base_url.rstrip('/')}/chat/completions"
-            else:
-                endpoint = base_url
+        t = _remaining(30.0)
+        if t is not None:
+            try:
+                base_url = OPENAI_BASE_URL or "https://api.openai.com/v1"
+                if not base_url.endswith("/chat/completions"):
+                    endpoint = f"{base_url.rstrip('/')}/chat/completions"
+                else:
+                    endpoint = base_url
 
-            headers = {
-                "Authorization": f"Bearer {OPENAI_API_KEY}",
-                "Content-Type": "application/json",
-            }
-            messages = []
-            if system_message:
-                messages.append({"role": "system", "content": system_message})
-            messages.append({"role": "user", "content": prompt})
+                headers = {
+                    "Authorization": f"Bearer {OPENAI_API_KEY}",
+                    "Content-Type": "application/json",
+                }
+                messages = []
+                if system_message:
+                    messages.append({"role": "system", "content": system_message})
+                messages.append({"role": "user", "content": prompt})
 
-            payload = {
-                "model": OPENAI_MODEL,
-                "messages": messages,
-                "response_format": {"type": "json_object"},
-                "temperature": 0.4,
-            }
-            resp = requests.post(endpoint, json=payload, headers=headers, timeout=30)
-            if resp.status_code == 200:
-                data = resp.json()
-                content = data["choices"][0]["message"]["content"]
-                return json.loads(content)
-            else:
-                logger.error(f"OpenAI endpoint returned status {resp.status_code}: {resp.text}")
-        except Exception as e:
-            logger.error(f"OpenAI invocation failed: {e}")
+                payload = {
+                    "model": OPENAI_MODEL,
+                    "messages": messages,
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.4,
+                }
+                resp = requests.post(endpoint, json=payload, headers=headers, timeout=t)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    content = data["choices"][0]["message"]["content"]
+                    return json.loads(content)
+                else:
+                    logger.error(f"OpenAI endpoint returned status {resp.status_code}: {resp.text}")
+            except Exception as e:
+                logger.error(f"OpenAI invocation failed: {e}")
 
     # 2. Try Google Gemini API
     if GEMINI_API_KEY:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key={GEMINI_API_KEY}"
-            payload = {
-                "contents": [{"parts": [{"text": f"{system_message}\n\n{prompt}"}]}],
-                "generationConfig": {"responseMimeType": "application/json"}
-            }
-            resp = requests.post(url, json=payload, timeout=25)
-            if resp.status_code == 200:
-                result_data = resp.json()
-                text_response = result_data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
-                return json.loads(text_response)
-        except Exception as e:
-            logger.error(f"Gemini invocation failed: {e}")
+        t = _remaining(25.0)
+        if t is not None:
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key={GEMINI_API_KEY}"
+                payload = {
+                    "contents": [{"parts": [{"text": f"{system_message}\n\n{prompt}"}]}],
+                    "generationConfig": {"responseMimeType": "application/json"}
+                }
+                resp = requests.post(url, json=payload, timeout=t)
+                if resp.status_code == 200:
+                    result_data = resp.json()
+                    text_response = result_data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                    return json.loads(text_response)
+            except Exception as e:
+                logger.error(f"Gemini invocation failed: {e}")
 
     return None
 
@@ -141,15 +163,62 @@ def _meal_slot_id(day: str, meal_type: str) -> str:
     return f"{day[:3].lower()}-{re.sub(r'[^a-z0-9]+', '-', meal_type.lower()).strip('-')}"
 
 
-def _scale_slot_nutrition(target_calories: int, macros: Dict[str, Any], ratio: float) -> Dict[str, Any]:
-    return {
-        "estimated_calories": max(100, int(round(target_calories * ratio))),
-        "macros": {
-            "protein_g": max(5, int(round(macros.get("protein_g", 120) * ratio))),
-            "carb_g": max(8, int(round(macros.get("carb_g", 180) * ratio))),
-            "fat_g": max(4, int(round(macros.get("fat_g", 60) * ratio))),
-        },
-    }
+def _safe_int(value: Any, fallback: int, minimum: int = 0) -> int:
+    if value is None or isinstance(value, bool):
+        return fallback
+    if isinstance(value, (int, float)):
+        return max(minimum, int(round(value)))
+    match = re.search(r"-?\d+(?:\.\d+)?", str(value))
+    if not match:
+        return fallback
+    try:
+        return max(minimum, int(round(float(match.group(0)))))
+    except (TypeError, ValueError):
+        return fallback
+
+
+_SAFE_FALLBACK_SLOTS = {
+    "Breakfast": [
+        ("Berry Chia Oat Bowl", "Gluten-free oats simmered with chia seeds, cinnamon, and mixed berries", "Oatmeal", 15, [{"item": "Certified gluten-free oats", "amount": "1/2 cup"}, {"item": "Chia seeds", "amount": "1 tbsp"}, {"item": "Mixed berries", "amount": "1/2 cup"}], ["Simmer oats in water 12 minutes.", "Top with chia seeds, cinnamon, and berries."]),
+        ("Sweet Potato & Spinach Hash", "Pan-roasted diced sweet potato with baby spinach, herbs, and black beans", "Sweet Potato", 20, [{"item": "Sweet potato", "amount": "1 medium"}, {"item": "Baby spinach", "amount": "1.5 cups"}, {"item": "Black beans", "amount": "1/2 cup"}], ["Saute diced sweet potato in olive oil until tender.", "Fold in black beans and spinach until wilted."]),
+    ],
+    "Lunch": [
+        ("Mediterranean Chickpea Quinoa Bowl", "Warm spiced chickpeas over quinoa, cucumber, tomatoes, and lemon-olive oil dressing", "Chickpea", 20, [{"item": "Chickpeas", "amount": "1 cup"}, {"item": "Cooked quinoa", "amount": "1 cup"}, {"item": "Cucumber & tomatoes", "amount": "1 cup"}], ["Warm chickpeas with cumin and lemon.", "Toss with cooked quinoa, cucumber, tomatoes, and olive oil."]),
+        ("Red Lentil & Spinach Bowl", "Spiced red lentil stew served with steamed spinach and jasmine rice", "Lentil", 25, [{"item": "Red lentils", "amount": "3/4 cup"}, {"item": "Spinach", "amount": "2 cups"}, {"item": "Cooked rice", "amount": "3/4 cup"}], ["Simmer red lentils with turmeric and garlic 20 minutes.", "Stir in spinach and serve over rice."]),
+    ],
+    "Dinner": [
+        ("Roasted Vegetable & Black Bean Bowl", "Roasted zucchini, bell peppers, and spiced black beans over brown rice", "Black Beans", 25, [{"item": "Black beans", "amount": "1 cup"}, {"item": "Zucchini & bell peppers", "amount": "2 cups"}, {"item": "Brown rice", "amount": "1 cup"}], ["Roast vegetables with olive oil and smoked paprika at 400F for 20 minutes.", "Serve with warmed black beans over brown rice."]),
+        ("Herb Lentil Ratatouille & Potatoes", "Slow-simmered Provençal tomato-eggplant ratatouille with green lentils and roasted baby potatoes", "Ratatouille", 30, [{"item": "Eggplant & zucchini", "amount": "2 cups"}, {"item": "Green lentils", "amount": "3/4 cup"}, {"item": "Baby potatoes", "amount": "1 cup"}], ["Simmer tomatoes, eggplant, zucchini, and lentils 20 minutes.", "Serve alongside herb-roasted baby potatoes."]),
+    ],
+    "Snack": [
+        ("Apple & Roasted Pumpkin Seeds", "Crisp apple wedges paired with lightly toasted pumpkin seeds", "Apple", 5, [{"item": "Apple", "amount": "1 medium"}, {"item": "Pumpkin seeds", "amount": "2 tbsp"}], ["Slice apple and serve with pumpkin seeds."]),
+        ("Roasted Chickpeas & Cucumber", "Crispy spiced chickpeas with fresh cucumber rounds", "Chickpeas", 10, [{"item": "Roasted chickpeas", "amount": "1/2 cup"}, {"item": "Cucumber", "amount": "1 cup"}], ["Portion roasted chickpeas alongside sliced cucumber."]),
+    ],
+}
+
+
+def _template_violates_profile(template: Tuple[Any, ...], profile: Dict[str, Any]) -> bool:
+    from api.recipe_api import _violates_constraints
+    title, suggestion, _query, _prep, ingredients, _steps = template
+    fake_candidate: Dict[str, Any] = {"strMeal": f"{title} {suggestion}", "strCategory": ""}
+    for idx, ing in enumerate(ingredients[:20], start=1):
+        fake_candidate[f"strIngredient{idx}"] = ing.get("item", "") if isinstance(ing, dict) else str(ing)
+    return _violates_constraints(
+        fake_candidate,
+        dietary_preferences=str(profile.get("dietary_preferences") or ""),
+        allergies=str(profile.get("allergies") or ""),
+    )
+
+
+def _select_compliant_template(template: Tuple[Any, ...], slot_name: str, day_idx: int, profile: Dict[str, Any]) -> Tuple[Any, ...]:
+    if not _template_violates_profile(template, profile):
+        return template
+    safe_pool = _SAFE_FALLBACK_SLOTS.get(slot_name, _SAFE_FALLBACK_SLOTS["Lunch"])
+    for offset in range(len(safe_pool)):
+        cand = safe_pool[(day_idx + offset) % len(safe_pool)]
+        if not _template_violates_profile(cand, profile):
+            return cand
+    return safe_pool[day_idx % len(safe_pool)]
 
 
 def build_fallback_weekly_meal_plan(
@@ -231,9 +300,17 @@ def build_fallback_weekly_meal_plan(
     for day_idx, day_name in enumerate(WEEKDAYS):
         source_day = veg_week[day_idx % len(veg_week)] if is_veg else omnivore_week[day_idx % len(omnivore_week)]
         meals_out: List[Dict[str, Any]] = []
-        for (slot_name, ratio), template in zip(MEAL_SLOTS, source_day):
+        for (slot_name, ratio), raw_template in zip(MEAL_SLOTS, source_day):
+            template = _select_compliant_template(raw_template, slot_name, day_idx, profile)
             title, suggestion, query, prep_min, ingredients, steps = template
-            nut = _scale_slot_nutrition(target_calories, macros, ratio)
+            nut = {
+                "estimated_calories": max(100, int(round(target_calories * ratio))),
+                "macros": {
+                    "protein_g": max(5, int(round(macros.get("protein_g", 120) * ratio))),
+                    "carb_g": max(8, int(round(macros.get("carb_g", 180) * ratio))),
+                    "fat_g": max(4, int(round(macros.get("fat_g", 60) * ratio))),
+                },
+            }
             meals_out.append({
                 "id": _meal_slot_id(day_name, slot_name),
                 "meal": slot_name,
@@ -323,18 +400,9 @@ def normalize_meal_item(raw: Any, fallback: Dict[str, Any], day_name: str, slot_
         ingredients = fallback["ingredients"]
     steps_raw = item.get("steps") if isinstance(item.get("steps"), list) else []
     steps = [str(s).strip() for s in steps_raw if str(s).strip()] or fallback["steps"]
-    try:
-        est_cal = int(round(float(item.get("estimated_calories") or fallback["estimated_calories"])))
-    except (TypeError, ValueError):
-        est_cal = fallback["estimated_calories"]
-    try:
-        prep = max(5, int(round(float(item.get("prep_time_min") or fallback["prep_time_min"]))))
-    except (TypeError, ValueError):
-        prep = fallback["prep_time_min"]
-    try:
-        servings = max(1, int(round(float(item.get("servings") or fallback["servings"]))))
-    except (TypeError, ValueError):
-        servings = 1
+    est_cal = _safe_int(item.get("estimated_calories"), fallback["estimated_calories"], minimum=50)
+    prep = _safe_int(item.get("prep_time_min"), fallback["prep_time_min"], minimum=5)
+    servings = _safe_int(item.get("servings"), fallback["servings"], minimum=1)
     out = {
         "id": _meal_slot_id(day_name, slot_name),
         "meal": slot_name,
@@ -345,9 +413,9 @@ def normalize_meal_item(raw: Any, fallback: Dict[str, Any], day_name: str, slot_
         "servings": servings,
         "estimated_calories": est_cal,
         "macros": {
-            "protein_g": int(round(float(macros_raw.get("protein_g", fb_macros["protein_g"]) or fb_macros["protein_g"]))),
-            "carb_g": int(round(float(macros_raw.get("carb_g", fb_macros["carb_g"]) or fb_macros["carb_g"]))),
-            "fat_g": int(round(float(macros_raw.get("fat_g", fb_macros["fat_g"]) or fb_macros["fat_g"]))),
+            "protein_g": _safe_int(macros_raw.get("protein_g"), fb_macros["protein_g"], minimum=0),
+            "carb_g": _safe_int(macros_raw.get("carb_g"), fb_macros["carb_g"], minimum=0),
+            "fat_g": _safe_int(macros_raw.get("fat_g"), fb_macros["fat_g"], minimum=0),
         },
         "ingredients": ingredients,
         "steps": steps,
@@ -467,8 +535,12 @@ def generate_structured_plan(
         "macros": macros
     }
 
+    llm_deadline = time.monotonic() + (90.0 if weekly else 45.0)
+    microservice_attempted = False
+
     # 0. Try omiverLLM microservice
     if LLM_SERVICE_URL:
+        microservice_attempted = True
         try:
             resp = requests.post(
                 f"{LLM_SERVICE_URL}/api/generate-plan",
@@ -480,19 +552,20 @@ def generate_structured_plan(
                     "doctor_feedback": doctor_feedback,
                     "weekly": weekly,
                 },
-                timeout=90 if weekly else 40,
+                timeout=75 if weekly else 40,
             )
             if resp.status_code == 200:
                 data = resp.json()
-                if "dietary_recommendations" in data:
+                if isinstance(data, dict) and isinstance(data.get("dietary_recommendations"), dict):
                     if weekly:
-                        diet_rec = data.setdefault("dietary_recommendations", {})
+                        diet_rec = data["dietary_recommendations"]
                         weekly_meals = normalize_weekly_meal_plan(
                             diet_rec.get("weekly_meal_plan"), target_calories, macros, client_profile
                         )
                         diet_rec["weekly_meal_plan"] = weekly_meals
                         diet_rec["sample_meal_plan"] = weekly_meals[0]["meals"]
-                        ex_rec = data.setdefault("exercise_recommendations", {})
+                        ex_rec = data.get("exercise_recommendations") if isinstance(data.get("exercise_recommendations"), dict) else {}
+                        data["exercise_recommendations"] = ex_rec
                         weekly_ex = normalize_weekly_exercise_plan(
                             ex_rec.get("weekly_exercise_plan"), client_profile
                         )
@@ -660,20 +733,27 @@ Generate a JSON object strictly matching this schema:
 }}
 """
 
-    llm_output = call_llm_json(prompt, system_message)
-    if not llm_output:
+    llm_output = call_llm_json(
+        prompt,
+        system_message,
+        skip_microservice=microservice_attempted,
+        deadline=llm_deadline,
+    )
+    if not isinstance(llm_output, dict):
         # Fallback to local dynamic generation
         llm_output = generate_fallback_plan(
             client_profile, abnormal_markers, dashboard_goals, is_dietician, weekly=weekly
         )
     elif weekly:
-        diet_rec = llm_output.setdefault("dietary_recommendations", {})
+        diet_rec = llm_output.get("dietary_recommendations") if isinstance(llm_output.get("dietary_recommendations"), dict) else {}
+        llm_output["dietary_recommendations"] = diet_rec
         weekly_meals = normalize_weekly_meal_plan(
             diet_rec.get("weekly_meal_plan"), target_calories, macros, client_profile
         )
         diet_rec["weekly_meal_plan"] = weekly_meals
         diet_rec["sample_meal_plan"] = weekly_meals[0]["meals"]
-        ex_rec = llm_output.setdefault("exercise_recommendations", {})
+        ex_rec = llm_output.get("exercise_recommendations") if isinstance(llm_output.get("exercise_recommendations"), dict) else {}
+        llm_output["exercise_recommendations"] = ex_rec
         weekly_ex = normalize_weekly_exercise_plan(
             ex_rec.get("weekly_exercise_plan"), client_profile
         )

@@ -4126,6 +4126,21 @@ def _get_latest_weekly_exercise_plan(client: Client) -> ExercisePlan | None:
     return None
 
 
+def _safe_int(val, default: int = 0) -> int:
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, (int, float)):
+        return int(round(val))
+    import re
+    m = re.search(r"-?\d+(?:\.\d+)?", str(val))
+    if not m:
+        return default
+    try:
+        return int(round(float(m.group(0))))
+    except (TypeError, ValueError):
+        return default
+
+
 def _serialize_schedule_payload(
     client: Client,
     meal_plan: MealPlan | None,
@@ -4178,11 +4193,11 @@ def _serialize_schedule_payload(
             if not isinstance(m, dict):
                 continue
             mid = m.get("id") or ""
-            m_macros = m.get("macros") or {}
-            cal = int(m.get("estimated_calories") or 0)
-            p = int(m_macros.get("protein_g") or 0)
-            c = int(m_macros.get("carb_g") or 0)
-            f = int(m_macros.get("fat_g") or 0)
+            m_macros = m.get("macros") if isinstance(m.get("macros"), dict) else {}
+            cal = _safe_int(m.get("estimated_calories"), 0)
+            p = _safe_int(m_macros.get("protein_g"), 0)
+            c = _safe_int(m_macros.get("carb_g"), 0)
+            f = _safe_int(m_macros.get("fat_g"), 0)
             total_cal += cal
             total_p += p
             total_c += c
@@ -4339,7 +4354,7 @@ def generate_schedule(request):
         client=target,
         biomarker_test=latest_test if used_biomarkers else None,
         summary=ex_rec.get("summary") or "",
-        frequency=ex_rec.get("frequency") or "",
+        frequency=str(ex_rec.get("frequency") or "")[:100],
         activities=ex_rec.get("activities") or [w["title"] for w in weekly_workouts if w.get("focus") != "Rest"],
         precautions=ex_rec.get("precautions") or [],
         weekly_schedule={
@@ -4391,45 +4406,55 @@ def update_schedule_completion(request):
     mp_id = request.data.get("meal_plan_id")
     ep_id = request.data.get("exercise_plan_id")
 
-    mp = MealPlan.objects.filter(pk=mp_id, client=target).first() if mp_id else _get_latest_weekly_meal_plan(target)
-    ep = ExercisePlan.objects.filter(pk=ep_id, client=target).first() if ep_id else _get_latest_weekly_exercise_plan(target)
-
-    if meal_id:
-        if mp is None or not isinstance(mp.weekly_schedule, dict):
-            return Response({"error": "Weekly meal plan not found"}, status=status.HTTP_404_NOT_FOUND)
-        ws = dict(mp.weekly_schedule)
-        completions = dict(ws.get("completions") or {})
-        week_map = dict(completions.get(week_key) or {})
-        if completed:
-            week_map[meal_id] = True
+    with transaction.atomic():
+        if mp_id:
+            mp = MealPlan.objects.select_for_update().filter(pk=mp_id, client=target).first()
         else:
-            week_map.pop(meal_id, None)
-        completions[week_key] = week_map
-        ws["completions"] = completions
-        mp.weekly_schedule = ws
-        mp.save(update_fields=["weekly_schedule", "updated_at"])
+            latest_mp = _get_latest_weekly_meal_plan(target)
+            mp = MealPlan.objects.select_for_update().filter(pk=latest_mp.pk).first() if latest_mp else None
 
-    if is_workout:
-        if not day_name:
-            return Response({"error": "day is required for workout completion"}, status=status.HTTP_400_BAD_REQUEST)
-        if ep is None or not isinstance(ep.weekly_schedule, dict):
-            return Response({"error": "Weekly exercise plan not found"}, status=status.HTTP_404_NOT_FOUND)
-        ws = dict(ep.weekly_schedule)
-        completions = dict(ws.get("completions") or {})
-        week_map = dict(completions.get(week_key) or {})
-        canonical_day = day_name
-        for d in ws.get("days") or []:
-            if isinstance(d, dict) and str(d.get("day") or "").lower() == day_name.lower():
-                canonical_day = d["day"]
-                break
-        if completed:
-            week_map[canonical_day] = True
+        if ep_id:
+            ep = ExercisePlan.objects.select_for_update().filter(pk=ep_id, client=target).first()
         else:
-            week_map.pop(canonical_day, None)
-        completions[week_key] = week_map
-        ws["completions"] = completions
-        ep.weekly_schedule = ws
-        ep.save(update_fields=["weekly_schedule", "updated_at"])
+            latest_ep = _get_latest_weekly_exercise_plan(target)
+            ep = ExercisePlan.objects.select_for_update().filter(pk=latest_ep.pk).first() if latest_ep else None
+
+        if meal_id:
+            if mp is None or not isinstance(mp.weekly_schedule, dict):
+                return Response({"error": "Weekly meal plan not found"}, status=status.HTTP_404_NOT_FOUND)
+            ws = dict(mp.weekly_schedule)
+            completions = dict(ws.get("completions") or {})
+            week_map = dict(completions.get(week_key) or {})
+            if completed:
+                week_map[meal_id] = True
+            else:
+                week_map.pop(meal_id, None)
+            completions[week_key] = week_map
+            ws["completions"] = completions
+            mp.weekly_schedule = ws
+            mp.save(update_fields=["weekly_schedule", "updated_at"])
+
+        if is_workout:
+            if not day_name:
+                return Response({"error": "day is required for workout completion"}, status=status.HTTP_400_BAD_REQUEST)
+            if ep is None or not isinstance(ep.weekly_schedule, dict):
+                return Response({"error": "Weekly exercise plan not found"}, status=status.HTTP_404_NOT_FOUND)
+            ws = dict(ep.weekly_schedule)
+            completions = dict(ws.get("completions") or {})
+            week_map = dict(completions.get(week_key) or {})
+            canonical_day = day_name
+            for d in ws.get("days") or []:
+                if isinstance(d, dict) and str(d.get("day") or "").lower() == day_name.lower():
+                    canonical_day = d["day"]
+                    break
+            if completed:
+                week_map[canonical_day] = True
+            else:
+                week_map.pop(canonical_day, None)
+            completions[week_key] = week_map
+            ws["completions"] = completions
+            ep.weekly_schedule = ws
+            ep.save(update_fields=["weekly_schedule", "updated_at"])
 
     return Response(_serialize_schedule_payload(target, mp, ep, week_key), status=status.HTTP_200_OK)
 
