@@ -3838,12 +3838,14 @@ def update_meal_plan_items(request, pk):
 
 @extend_schema(
     summary="Reprompt and regenerate specific meal item",
-    description="Re-generates a single meal (e.g. Breakfast) or substitutes an ingredient with AI.",
+    description="Re-generates a single meal (e.g. Breakfast) or substitutes an ingredient with AI. Pass optional `day` for weekly schedules.",
     request=inline_serializer(
         name="RepromptMealRequest",
         fields={
-            "meal_type": serializers.CharField(help_text="e.g. Breakfast, Lunch, Dinner"),
+            "meal_type": serializers.CharField(help_text="e.g. Breakfast, Lunch, Dinner, Snack"),
             "instruction": serializers.CharField(help_text="e.g. Replace oats with high protein savory option, no dairy"),
+            "day": serializers.CharField(required=False, help_text="Weekday name (Monday..Sunday) for weekly schedules"),
+            "week_key": serializers.CharField(required=False, help_text="Client local ISO week key e.g. 2026-W48"),
         }
     ),
     tags=["Meal Plans"],
@@ -3861,17 +3863,44 @@ def reprompt_meal_item(request, pk):
 
     meal_type = request.data.get("meal_type")
     instruction = request.data.get("instruction")
+    day_name = (request.data.get("day") or "").strip()
+    week_key = (request.data.get("week_key") or "").strip() or _current_iso_week_key()
     if not (meal_type and instruction):
         return Response({"error": "meal_type and instruction are required"}, status=status.HTTP_400_BAD_REQUEST)
 
     import json
-    try:
-        current_meals = json.loads(mp.meals) if mp.meals else []
-    except Exception:
-        current_meals = []
+    from api.llm_engine import LLM_SERVICE_URL, call_llm_json, normalize_meal_item
+    from api.recipe_api import search_recipe_for_meal
+
+    weekly_ws = mp.weekly_schedule if isinstance(mp.weekly_schedule, dict) else {}
+    weekly_days = weekly_ws.get("days") if isinstance(weekly_ws.get("days"), list) else []
+    is_weekly_reprompt = bool(day_name and weekly_days)
+
+    target_day_obj = None
+    existing_slot = None
+    if is_weekly_reprompt:
+        for d in weekly_days:
+            if isinstance(d, dict) and str(d.get("day") or "").lower() == day_name.lower():
+                target_day_obj = d
+                break
+        if target_day_obj is None:
+            return Response({"error": f"Day '{day_name}' not found in weekly schedule"}, status=status.HTTP_400_BAD_REQUEST)
+        current_meals = list(target_day_obj.get("meals") or [])
+        for item in current_meals:
+            if isinstance(item, dict) and str(item.get("meal") or "").lower() == meal_type.lower():
+                existing_slot = item
+                break
+    else:
+        try:
+            current_meals = json.loads(mp.meals) if mp.meals else []
+        except Exception:
+            current_meals = []
+
+    target_cal = int((existing_slot or {}).get("estimated_calories") or 500)
+    diet_pref = str(getattr(target, "dietary_preferences", "") or "")
+    allergies = str(getattr(target, "allergies", "") or "")
 
     # Call LLM to adjust single meal item
-    from api.llm_engine import LLM_SERVICE_URL, call_llm_json
     new_meal = None
     if LLM_SERVICE_URL:
         try:
@@ -3882,6 +3911,9 @@ def reprompt_meal_item(request, pk):
                     "meal_type": meal_type,
                     "instruction": instruction,
                     "current_meals": current_meals,
+                    "target_calories": target_cal,
+                    "dietary_preferences": diet_pref,
+                    "allergies": allergies,
                 },
                 timeout=30,
             )
@@ -3895,27 +3927,91 @@ def reprompt_meal_item(request, pk):
         prompt = f"""
 Current Meals: {json.dumps(current_meals)}
 Target Meal Type to Replace: "{meal_type}"
+Target Calories: ~{target_cal} kcal
+Dietary Preferences: {diet_pref or 'None'}
+Allergies: {allergies or 'None'}
 User Reprompt Instruction: "{instruction}"
 
 Return a JSON object with:
 {{
   "meal": "{meal_type}",
+  "title": "Short Dish Name",
   "suggestion": "New adjusted meal description",
-  "estimated_calories": 500,
-  "macros": {{"protein_g": 35, "carb_g": 45, "fat_g": 15}}
+  "recipe_query": "1-2 word dish keyword",
+  "prep_time_min": 20,
+  "servings": 1,
+  "estimated_calories": {target_cal},
+  "macros": {{"protein_g": 35, "carb_g": 45, "fat_g": 15}},
+  "ingredients": [{{"item": "Main ingredient", "amount": "1 cup"}}],
+  "steps": ["Step 1", "Step 2"]
 }}
 """
         new_meal = call_llm_json(prompt, system_prompt)
 
-    if not new_meal:
-        new_meal = {
-            "meal": meal_type,
-            "suggestion": f"Adjusted {meal_type}: {instruction}",
-            "estimated_calories": 450,
-            "macros": {"protein_g": 30, "carb_g": 40, "fat_g": 12}
-        }
+    fallback_meal = {
+        "id": (existing_slot or {}).get("id") or f"{(day_name or 'day')[:3].lower()}-{meal_type.lower()}",
+        "meal": meal_type,
+        "title": f"Custom {meal_type}",
+        "suggestion": f"Adjusted {meal_type}: {instruction}",
+        "recipe_query": instruction.split()[0] if instruction.strip() else meal_type,
+        "prep_time_min": 15,
+        "servings": 1,
+        "estimated_calories": target_cal,
+        "macros": (existing_slot or {}).get("macros") or {"protein_g": 30, "carb_g": 40, "fat_g": 12},
+        "ingredients": [
+            {"item": "Primary whole-food protein", "amount": "5 oz"},
+            {"item": "Seasonal vegetables", "amount": "1.5 cups"},
+        ],
+        "steps": [
+            f"Prepare meal tailored to: {instruction}.",
+            "Season lightly and serve warm.",
+        ],
+    }
 
-    # Replace or append in current_meals
+    if is_weekly_reprompt:
+        canonical_day = target_day_obj["day"]
+        normalized = normalize_meal_item(new_meal, fallback_meal, canonical_day, meal_type)
+        if existing_slot and existing_slot.get("id"):
+            normalized["id"] = existing_slot["id"]
+        normalized["recipe"] = search_recipe_for_meal(
+            normalized,
+            dietary_preferences=diet_pref,
+            allergies=allergies,
+        )
+
+        replaced = False
+        for i, item in enumerate(current_meals):
+            if isinstance(item, dict) and str(item.get("meal") or "").lower() == meal_type.lower():
+                current_meals[i] = normalized
+                replaced = True
+                break
+        if not replaced:
+            current_meals.append(normalized)
+        target_day_obj["meals"] = current_meals
+
+        completions = weekly_ws.setdefault("completions", {})
+        week_map = completions.setdefault(week_key, {})
+        week_map.pop(normalized["id"], None)
+
+        mp.weekly_schedule = weekly_ws
+        update_fields = ["weekly_schedule", "updated_at"]
+        if canonical_day.lower() == "monday":
+            mp.meals = json.dumps(current_meals)
+            update_fields.append("meals")
+        mp.save(update_fields=update_fields)
+
+        latest_ep = _get_latest_weekly_exercise_plan(target)
+        schedule_payload = _serialize_schedule_payload(target, mp, latest_ep, week_key)
+        return Response({
+            "day": canonical_day,
+            "updated_meal": {**normalized, "completed": False},
+            "schedule": schedule_payload,
+        }, status=status.HTTP_200_OK)
+
+    if not new_meal:
+        new_meal = fallback_meal
+
+    # Legacy flat-list replacement
     replaced = False
     for i, item in enumerate(current_meals):
         if isinstance(item, dict) and item.get("meal", "").lower() == meal_type.lower():
@@ -3933,6 +4029,409 @@ Return a JSON object with:
         "all_meals": current_meals,
         "meal_plan": MealPlanSerializer(mp).data
     }, status=status.HTTP_200_OK)
+
+
+def _current_iso_week_key() -> str:
+    iso = timezone.now().date().isocalendar()
+    return f"{iso.year}-W{iso.week:02d}"
+
+
+def _build_schedule_profile(client: Client, latest_test: BiomarkerTest | None, include_biomarkers: bool):
+    dob = client.date_of_birth
+    age = (timezone.now().date() - dob).days // 365 if isinstance(dob, date) else "Unknown"
+    profile = {
+        "client_id": client.id,
+        "email": client.email,
+        "age": age,
+        "gender": client.gender or "Unknown",
+        "height": client.height,
+        "weight": client.weight,
+        "sport": client.sport,
+        "fitness_goal": client.fitness_goal,
+        "nutritional_goal": client.nutritional_goal,
+        "health_conditions": client.health_conditions,
+        "dietary_preferences": client.dietary_preferences,
+        "allergies": client.allergies,
+        "preferred_cuisines": client.preferred_cuisines,
+        "avoided_cuisines": client.avoided_cuisines,
+        "weekly_exercise_routine": client.weekly_exercise_routine,
+        "exercise_days_per_week": client.exercise_days_per_week,
+        "exercise_types": client.exercise_types,
+    }
+    abnormal_markers = []
+    all_markers = []
+    used_biomarkers = False
+
+    if include_biomarkers and latest_test is not None:
+        from api.ai_utils import extract_client_profile_and_markers
+        bm_profile, abnormal_markers, all_markers = extract_client_profile_and_markers(latest_test)
+        for k, v in bm_profile.items():
+            if v not in (None, "") and not profile.get(k):
+                profile[k] = v
+        used_biomarkers = True
+
+    return profile, abnormal_markers, all_markers, used_biomarkers
+
+
+def _compute_dashboard_goals(profile: dict) -> dict:
+    from api.ai_calculator import (
+        calculate_bmr_and_tdee,
+        calculate_macronutrients,
+        calculate_target_calories,
+        inches_to_cm,
+        pounds_to_kg,
+    )
+    weight_kg = pounds_to_kg(profile.get("weight"))
+    bmr, tdee = calculate_bmr_and_tdee(
+        weight_kg=weight_kg,
+        height_cm=inches_to_cm(profile.get("height")),
+        age=profile.get("age") if isinstance(profile.get("age"), int) else None,
+        gender=profile.get("gender"),
+        exercise_days_per_week=profile.get("exercise_days_per_week"),
+        activity_level=profile.get("weekly_exercise_routine"),
+    )
+    target_calories, delta = calculate_target_calories(
+        tdee=tdee,
+        fitness_goal=profile.get("fitness_goal"),
+        nutritional_goal=profile.get("nutritional_goal"),
+    )
+    macros = calculate_macronutrients(
+        target_calories=target_calories,
+        weight_kg=weight_kg,
+        fitness_goal=profile.get("fitness_goal"),
+        nutritional_goal=profile.get("nutritional_goal"),
+    )
+    return {
+        "bmr": bmr,
+        "tdee": tdee,
+        "target_calories": target_calories,
+        "calorie_deficit_surplus": delta,
+        "macros": macros,
+    }
+
+
+def _get_latest_weekly_meal_plan(client: Client) -> MealPlan | None:
+    for mp in MealPlan.objects.filter(client=client).order_by("-created_at")[:10]:
+        ws = mp.weekly_schedule
+        if isinstance(ws, dict) and isinstance(ws.get("days"), list) and len(ws["days"]) > 0:
+            return mp
+    return None
+
+
+def _get_latest_weekly_exercise_plan(client: Client) -> ExercisePlan | None:
+    for ep in ExercisePlan.objects.filter(client=client).order_by("-created_at")[:10]:
+        ws = ep.weekly_schedule
+        if isinstance(ws, dict) and isinstance(ws.get("days"), list) and len(ws["days"]) > 0:
+            return ep
+    return None
+
+
+def _serialize_schedule_payload(
+    client: Client,
+    meal_plan: MealPlan | None,
+    exercise_plan: ExercisePlan | None,
+    week_key: str,
+) -> dict:
+    has_biomarkers = BiomarkerTest.objects.filter(client=client).exists()
+    profile, _, _, _ = _build_schedule_profile(client, None, include_biomarkers=False)
+    default_goals = _compute_dashboard_goals(profile)
+
+    if meal_plan is None:
+        return {
+            "has_schedule": False,
+            "week_key": week_key,
+            "meal_plan_id": None,
+            "exercise_plan_id": exercise_plan.id if exercise_plan else None,
+            "updated_at": None,
+            "used_biomarkers": False,
+            "has_biomarkers": has_biomarkers,
+            "dashboard_goals": default_goals,
+            "dietary_summary": "",
+            "exercise_summary": exercise_plan.summary if exercise_plan else "",
+            "exercise_precautions": exercise_plan.precautions if exercise_plan else [],
+            "days": [],
+        }
+
+    mp_ws = meal_plan.weekly_schedule if isinstance(meal_plan.weekly_schedule, dict) else {}
+    ep_ws = exercise_plan.weekly_schedule if (exercise_plan and isinstance(exercise_plan.weekly_schedule, dict)) else {}
+
+    meal_completions = (mp_ws.get("completions") or {}).get(week_key) or {}
+    workout_completions = (ep_ws.get("completions") or {}).get(week_key) or {}
+
+    workouts_by_day = {
+        str(w.get("day") or "").lower(): w
+        for w in (ep_ws.get("days") or [])
+        if isinstance(w, dict) and w.get("day")
+    }
+
+    days_payload = []
+    for day_obj in mp_ws.get("days") or []:
+        if not isinstance(day_obj, dict):
+            continue
+        day_name = day_obj.get("day") or ""
+        meals_out = []
+        total_cal = 0
+        total_p = 0
+        total_c = 0
+        total_f = 0
+        for m in day_obj.get("meals") or []:
+            if not isinstance(m, dict):
+                continue
+            mid = m.get("id") or ""
+            m_macros = m.get("macros") or {}
+            cal = int(m.get("estimated_calories") or 0)
+            p = int(m_macros.get("protein_g") or 0)
+            c = int(m_macros.get("carb_g") or 0)
+            f = int(m_macros.get("fat_g") or 0)
+            total_cal += cal
+            total_p += p
+            total_c += c
+            total_f += f
+            meals_out.append({
+                **m,
+                "completed": bool(meal_completions.get(mid, False)),
+            })
+
+        workout_raw = workouts_by_day.get(day_name.lower())
+        workout_out = None
+        if isinstance(workout_raw, dict):
+            workout_out = {
+                **workout_raw,
+                "completed": bool(workout_completions.get(day_name, False)),
+            }
+
+        days_payload.append({
+            "day": day_name,
+            "total_calories": total_cal,
+            "total_macros": {"protein_g": total_p, "carb_g": total_c, "fat_g": total_f},
+            "meals": meals_out,
+            "workout": workout_out,
+        })
+
+    return {
+        "has_schedule": len(days_payload) > 0,
+        "week_key": week_key,
+        "meal_plan_id": meal_plan.id,
+        "exercise_plan_id": exercise_plan.id if exercise_plan else None,
+        "updated_at": meal_plan.updated_at.isoformat() if meal_plan.updated_at else None,
+        "used_biomarkers": bool(mp_ws.get("used_biomarkers", False)),
+        "has_biomarkers": has_biomarkers,
+        "dashboard_goals": mp_ws.get("dashboard_goals") or default_goals,
+        "dietary_summary": mp_ws.get("dietary_summary") or "",
+        "exercise_summary": exercise_plan.summary if exercise_plan else "",
+        "exercise_precautions": exercise_plan.precautions if exercise_plan else [],
+        "days": days_payload,
+    }
+
+
+@extend_schema(
+    summary="Get active weekly diet & fitness schedule",
+    description="Returns the client's 7-day meal and workout schedule with ISO-week completion state.",
+    parameters=[
+        OpenApiParameter(name="client_id", type=int, required=True, description="Client ID"),
+        OpenApiParameter(name="week_key", type=str, required=False, description="Local ISO week e.g. 2026-W48"),
+    ],
+    tags=["Schedule"],
+)
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def get_schedule(request):
+    client_id = request.GET.get("client_id")
+    if not client_id:
+        return Response({"error": "client_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+    target, err = require_self_or_provider(request, client_id)
+    if err:
+        return err
+
+    week_key = (request.GET.get("week_key") or "").strip() or _current_iso_week_key()
+    mp = _get_latest_weekly_meal_plan(target)
+    ep = _get_latest_weekly_exercise_plan(target)
+    return Response(_serialize_schedule_payload(target, mp, ep, week_key), status=status.HTTP_200_OK)
+
+
+@extend_schema(
+    summary="Generate weekly diet & fitness schedule",
+    description="Generates a calibrated 7-day meal & workout schedule enriched with TheMealDB recipes. Biomarkers are optional and not gated behind approval.",
+    request=inline_serializer(
+        name="GenerateScheduleRequest",
+        fields={
+            "client_id": serializers.IntegerField(),
+            "include_biomarkers": serializers.BooleanField(required=False, default=True),
+            "biomarker_test_id": serializers.IntegerField(required=False),
+            "week_key": serializers.CharField(required=False),
+        },
+    ),
+    tags=["Schedule"],
+)
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def generate_schedule(request):
+    client_id = request.data.get("client_id")
+    if not client_id:
+        return Response({"error": "client_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+    target, err = require_self_or_provider(request, client_id)
+    if err:
+        return err
+
+    raw_include = request.data.get("include_biomarkers", True)
+    include_biomarkers = raw_include if isinstance(raw_include, bool) else str(raw_include).lower() not in ("0", "false", "no")
+    week_key = (request.data.get("week_key") or "").strip() or _current_iso_week_key()
+    test_id = request.data.get("biomarker_test_id")
+
+    latest_test = None
+    if include_biomarkers:
+        if test_id:
+            latest_test = BiomarkerTest.objects.filter(pk=test_id, client=target).first()
+        if latest_test is None:
+            latest_test = BiomarkerTest.objects.filter(client=target).order_by("-recorded_at").first()
+
+    profile, abnormal_markers, all_markers, used_biomarkers = _build_schedule_profile(
+        target, latest_test, include_biomarkers=include_biomarkers
+    )
+
+    # Optionally layer in approved physician clinical notes if available (never gating)
+    approved_rec = Recommendation.objects.filter(client=target, status="APPROVED").order_by("-approved_at", "-created_at").first()
+    doctor_notes = approved_rec.doctor_notes if (approved_rec and approved_rec.doctor_notes) else None
+
+    req_client = resolve_client(request)
+    is_provider = request.user.is_staff or (req_client and getattr(req_client, "type", "") == "PROVIDER")
+    user_role = "dietician" if is_provider else "regular"
+
+    import json
+    from api.llm_engine import generate_structured_plan
+    from api.recipe_api import enrich_weekly_meals
+
+    plan = generate_structured_plan(
+        profile,
+        abnormal_markers,
+        all_markers,
+        user_role=user_role,
+        doctor_feedback=doctor_notes,
+        weekly=True,
+    )
+
+    diet_rec = plan.get("dietary_recommendations") or {}
+    ex_rec = plan.get("exercise_recommendations") or {}
+    weekly_meals = diet_rec.get("weekly_meal_plan") or []
+    weekly_workouts = ex_rec.get("weekly_exercise_plan") or []
+
+    enriched_days = enrich_weekly_meals(
+        weekly_meals,
+        dietary_preferences=str(target.dietary_preferences or ""),
+        allergies=str(target.allergies or ""),
+    )
+
+    monday_flat = enriched_days[0]["meals"] if enriched_days else (diet_rec.get("sample_meal_plan") or [])
+    mp = MealPlan.objects.create(
+        client=target,
+        meals=json.dumps(monday_flat),
+        weekly_schedule={
+            "version": 2,
+            "dashboard_goals": plan.get("dashboard_goals") or _compute_dashboard_goals(profile),
+            "dietary_summary": diet_rec.get("summary") or "",
+            "used_biomarkers": used_biomarkers,
+            "completions": {},
+            "days": enriched_days,
+        },
+    )
+
+    ep = ExercisePlan.objects.create(
+        client=target,
+        biomarker_test=latest_test if used_biomarkers else None,
+        summary=ex_rec.get("summary") or "",
+        frequency=ex_rec.get("frequency") or "",
+        activities=ex_rec.get("activities") or [w["title"] for w in weekly_workouts if w.get("focus") != "Rest"],
+        precautions=ex_rec.get("precautions") or [],
+        weekly_schedule={
+            "version": 2,
+            "completions": {},
+            "days": weekly_workouts,
+        },
+    )
+
+    return Response(_serialize_schedule_payload(target, mp, ep, week_key), status=status.HTTP_200_OK)
+
+
+@extend_schema(
+    summary="Update meal or workout completion for an ISO week",
+    request=inline_serializer(
+        name="ScheduleCompletionRequest",
+        fields={
+            "client_id": serializers.IntegerField(),
+            "meal_plan_id": serializers.IntegerField(required=False),
+            "exercise_plan_id": serializers.IntegerField(required=False),
+            "week_key": serializers.CharField(required=False),
+            "day": serializers.CharField(),
+            "meal_id": serializers.CharField(required=False),
+            "workout": serializers.BooleanField(required=False),
+            "completed": serializers.BooleanField(),
+        },
+    ),
+    tags=["Schedule"],
+)
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def update_schedule_completion(request):
+    client_id = request.data.get("client_id")
+    if not client_id:
+        return Response({"error": "client_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+    target, err = require_self_or_provider(request, client_id)
+    if err:
+        return err
+
+    day_name = (request.data.get("day") or "").strip()
+    meal_id = (request.data.get("meal_id") or "").strip()
+    is_workout = bool(request.data.get("workout", False))
+    completed = bool(request.data.get("completed", False))
+    week_key = (request.data.get("week_key") or "").strip() or _current_iso_week_key()
+
+    if not meal_id and not is_workout:
+        return Response({"error": "Either meal_id or workout=true is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+    mp_id = request.data.get("meal_plan_id")
+    ep_id = request.data.get("exercise_plan_id")
+
+    mp = MealPlan.objects.filter(pk=mp_id, client=target).first() if mp_id else _get_latest_weekly_meal_plan(target)
+    ep = ExercisePlan.objects.filter(pk=ep_id, client=target).first() if ep_id else _get_latest_weekly_exercise_plan(target)
+
+    if meal_id:
+        if mp is None or not isinstance(mp.weekly_schedule, dict):
+            return Response({"error": "Weekly meal plan not found"}, status=status.HTTP_404_NOT_FOUND)
+        ws = dict(mp.weekly_schedule)
+        completions = dict(ws.get("completions") or {})
+        week_map = dict(completions.get(week_key) or {})
+        if completed:
+            week_map[meal_id] = True
+        else:
+            week_map.pop(meal_id, None)
+        completions[week_key] = week_map
+        ws["completions"] = completions
+        mp.weekly_schedule = ws
+        mp.save(update_fields=["weekly_schedule", "updated_at"])
+
+    if is_workout:
+        if not day_name:
+            return Response({"error": "day is required for workout completion"}, status=status.HTTP_400_BAD_REQUEST)
+        if ep is None or not isinstance(ep.weekly_schedule, dict):
+            return Response({"error": "Weekly exercise plan not found"}, status=status.HTTP_404_NOT_FOUND)
+        ws = dict(ep.weekly_schedule)
+        completions = dict(ws.get("completions") or {})
+        week_map = dict(completions.get(week_key) or {})
+        canonical_day = day_name
+        for d in ws.get("days") or []:
+            if isinstance(d, dict) and str(d.get("day") or "").lower() == day_name.lower():
+                canonical_day = d["day"]
+                break
+        if completed:
+            week_map[canonical_day] = True
+        else:
+            week_map.pop(canonical_day, None)
+        completions[week_key] = week_map
+        ws["completions"] = completions
+        ep.weekly_schedule = ws
+        ep.save(update_fields=["weekly_schedule", "updated_at"])
+
+    return Response(_serialize_schedule_payload(target, mp, ep, week_key), status=status.HTTP_200_OK)
 
 
 @extend_schema(

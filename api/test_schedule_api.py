@@ -50,3 +50,243 @@ class WeeklyPlanEngineTests(TestCase):
             "macros", "ingredients", "steps",
         ):
             self.assertIn(key, first_meal)
+
+
+import json
+from django.contrib.auth.models import User
+from django.utils import timezone
+from rest_framework.test import APIClient
+from core.models import Biomarker, BiomarkerResult, BiomarkerTest, Recommendation
+
+
+class ScheduleApiTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="sched-user@example.com", password="OmiverSecure2026!")
+        self.other_user = User.objects.create_user(username="sched-other@example.com", password="OmiverSecure2026!")
+        self.client_obj = Client.objects.create(
+            user=self.user,
+            email=self.user.username,
+            first_name="Alex",
+            last_name="Rivera",
+            type="INDIVIDUAL",
+            gender="male",
+            height=70,
+            weight=175,
+            fitness_goal="muscle",
+            exercise_days_per_week=4,
+            dietary_preferences="high protein",
+            allergies="peanuts",
+        )
+        self.other_client = Client.objects.create(
+            user=self.other_user,
+            email=self.other_user.username,
+            first_name="Sam",
+            last_name="Lee",
+            type="INDIVIDUAL",
+        )
+        self.api = APIClient()
+        self.api.force_authenticate(user=self.user)
+        self.other_api = APIClient()
+        self.other_api.force_authenticate(user=self.other_user)
+
+    def test_get_schedule_empty_returns_calibrated_goals_no_gate(self):
+        resp = self.api.get(f"/api/schedule?client_id={self.client_obj.id}&week_key=2026-W48")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertFalse(data["has_schedule"])
+        self.assertFalse(data["has_biomarkers"])
+        self.assertEqual(data["week_key"], "2026-W48")
+        self.assertGreater(data["dashboard_goals"]["target_calories"], 1200)
+        self.assertIn("protein_g", data["dashboard_goals"]["macros"])
+
+    def test_schedule_endpoints_enforce_ownership(self):
+        r1 = self.other_api.get(f"/api/schedule?client_id={self.client_obj.id}")
+        r2 = self.other_api.post("/api/schedule/generate", {"client_id": self.client_obj.id}, format="json")
+        r3 = self.other_api.patch(
+            "/api/schedule/completion",
+            {"client_id": self.client_obj.id, "week_key": "2026-W48", "day": "Monday", "meal_id": "mon-breakfast", "completed": True},
+            format="json",
+        )
+        # require_self_or_provider deliberately returns 404 to prevent client ID enumeration.
+        self.assertEqual(r1.status_code, 404)
+        self.assertEqual(r2.status_code, 404)
+        self.assertEqual(r3.status_code, 404)
+
+    def test_generate_schedule_succeeds_when_themealdb_fails(self):
+        with patch("api.llm_engine.LLM_SERVICE_URL", ""), \
+             patch("api.llm_engine.call_llm_json", return_value=None), \
+             patch("api.recipe_api.requests.get", side_effect=ConnectionError("offline")):
+            resp = self.api.post(
+                "/api/schedule/generate",
+                {"client_id": self.client_obj.id, "week_key": "2026-W48"},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(len(data["days"]), 7)
+        self.assertEqual(sum(len(d["meals"]) for d in data["days"]), 28)
+        self.assertTrue(all(m.get("recipe") is None for d in data["days"] for m in d["meals"]))
+
+    def test_generate_schedule_without_biomarkers_and_optional_flag(self):
+        mock_recipe = {
+            "provider": "themealdb",
+            "external_id": "52960",
+            "matched_title": "Salmon Salad",
+            "image_url": "https://www.themealdb.com/images/media/meals/1549542994.jpg",
+            "source_url": "https://example.com/salmon",
+            "youtube_url": "",
+            "area": "British",
+            "category": "Seafood",
+        }
+        with patch("api.llm_engine.LLM_SERVICE_URL", ""), \
+             patch("api.llm_engine.call_llm_json", return_value=None), \
+             patch("api.recipe_api.search_recipe_for_meal", return_value=mock_recipe), \
+             patch("api.recipe_api.enrich_weekly_meals", side_effect=lambda days, **kw: days):
+            resp = self.api.post(
+                "/api/schedule/generate",
+                {"client_id": self.client_obj.id, "week_key": "2026-W48"},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["has_schedule"])
+        self.assertFalse(data["used_biomarkers"])
+        self.assertEqual(len(data["days"]), 7)
+        self.assertEqual(len(data["days"][0]["meals"]), 4)
+        self.assertIsNotNone(data["days"][0]["workout"])
+
+        # Now add a BiomarkerTest with a DRAFT recommendation (NOT approved) — still ungated!
+        bm = Biomarker.objects.create(name="LDL Cholesterol", category="CARDIOVASCULAR", range_min=0, range_max=100, unit="mg/dL")
+        test = BiomarkerTest.objects.create(client=self.client_obj, recorded_at=timezone.now())
+        BiomarkerResult.objects.create(test=test, biomarker=bm, value=145.0, status="HIGH")
+        Recommendation.objects.create(client=self.client_obj, biomarker_test=test, status="DRAFT", doctor_notes="Private draft note")
+
+        with patch("api.llm_engine.LLM_SERVICE_URL", ""), \
+             patch("api.llm_engine.call_llm_json", return_value=None), \
+             patch("api.recipe_api.enrich_weekly_meals", side_effect=lambda days, **kw: days):
+            resp_with_bm = self.api.post(
+                "/api/schedule/generate",
+                {"client_id": self.client_obj.id, "include_biomarkers": True, "week_key": "2026-W48"},
+                format="json",
+            )
+            resp_without_bm = self.api.post(
+                "/api/schedule/generate",
+                {"client_id": self.client_obj.id, "include_biomarkers": False, "week_key": "2026-W48"},
+                format="json",
+            )
+        self.assertEqual(resp_with_bm.status_code, 200)
+        self.assertTrue(resp_with_bm.json()["used_biomarkers"])
+        self.assertTrue(resp_with_bm.json()["has_biomarkers"])
+        self.assertEqual(resp_without_bm.status_code, 200)
+        self.assertFalse(resp_without_bm.json()["used_biomarkers"])
+
+    def test_generate_preserves_legacy_meal_plan_endpoint(self):
+        with patch("api.llm_engine.LLM_SERVICE_URL", ""), \
+             patch("api.llm_engine.call_llm_json", return_value=None), \
+             patch("api.recipe_api.enrich_weekly_meals", side_effect=lambda days, **kw: days):
+            gen = self.api.post("/api/schedule/generate", {"client_id": self.client_obj.id}, format="json")
+        self.assertEqual(gen.status_code, 200)
+        legacy = self.api.get(f"/api/mealPlan?client_id={self.client_obj.id}")
+        self.assertEqual(legacy.status_code, 200)
+        rows = legacy.json()
+        self.assertGreaterEqual(len(rows), 1)
+        parsed = json.loads(rows[0]["meals"])
+        self.assertIsInstance(parsed, list)
+        self.assertEqual(len(parsed), 4)
+
+    def test_reprompt_weekly_day_meal_updates_single_slot_and_enriches(self):
+        with patch("api.llm_engine.LLM_SERVICE_URL", ""), \
+             patch("api.llm_engine.call_llm_json", return_value=None), \
+             patch("api.recipe_api.enrich_weekly_meals", side_effect=lambda days, **kw: days):
+            gen = self.api.post(
+                "/api/schedule/generate",
+                {"client_id": self.client_obj.id, "week_key": "2026-W48"},
+                format="json",
+            ).json()
+        mp_id = gen["meal_plan_id"]
+        mock_recipe = {
+            "provider": "themealdb",
+            "external_id": "52999",
+            "matched_title": "Tofu Stir Fry",
+            "image_url": "https://www.themealdb.com/images/media/meals/tofu.jpg",
+            "source_url": "https://example.com/tofu",
+            "youtube_url": "",
+            "area": "Asian",
+            "category": "Vegetarian",
+        }
+        fake_reprompt = {
+            "meal": "Dinner",
+            "title": "Ginger Tofu Stir-Fry",
+            "suggestion": "Crispy tofu with bok choy and ginger",
+            "recipe_query": "Tofu",
+            "prep_time_min": 20,
+            "servings": 1,
+            "estimated_calories": 580,
+            "macros": {"protein_g": 38, "carb_g": 52, "fat_g": 18},
+            "ingredients": [{"item": "Firm tofu", "amount": "6 oz"}],
+            "steps": ["Stir-fry tofu and bok choy."],
+        }
+        with patch("api.llm_engine.LLM_SERVICE_URL", ""), \
+             patch("api.llm_engine.call_llm_json", return_value=fake_reprompt), \
+             patch("api.recipe_api.search_recipe_for_meal", return_value=mock_recipe):
+            resp = self.api.post(
+                f"/api/mealPlan/{mp_id}/reprompt",
+                {"day": "Wednesday", "meal_type": "Dinner", "instruction": "Tofu stir fry", "week_key": "2026-W48"},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["day"], "Wednesday")
+        self.assertEqual(body["updated_meal"]["title"], "Ginger Tofu Stir-Fry")
+        self.assertEqual(body["updated_meal"]["recipe"]["external_id"], "52999")
+        wed = next(d for d in body["schedule"]["days"] if d["day"] == "Wednesday")
+        wed_dinner = next(m for m in wed["meals"] if m["meal"] == "Dinner")
+        self.assertEqual(wed_dinner["title"], "Ginger Tofu Stir-Fry")
+
+    def test_completion_toggle_and_iso_week_rollover(self):
+        with patch("api.llm_engine.LLM_SERVICE_URL", ""), \
+             patch("api.llm_engine.call_llm_json", return_value=None), \
+             patch("api.recipe_api.enrich_weekly_meals", side_effect=lambda days, **kw: days):
+            gen = self.api.post(
+                "/api/schedule/generate",
+                {"client_id": self.client_obj.id, "week_key": "2026-W48"},
+                format="json",
+            ).json()
+
+        r_meal = self.api.patch(
+            "/api/schedule/completion",
+            {
+                "client_id": self.client_obj.id,
+                "meal_plan_id": gen["meal_plan_id"],
+                "week_key": "2026-W48",
+                "day": "Monday",
+                "meal_id": "mon-breakfast",
+                "completed": True,
+            },
+            format="json",
+        )
+        self.assertEqual(r_meal.status_code, 200)
+        r_workout = self.api.patch(
+            "/api/schedule/completion",
+            {
+                "client_id": self.client_obj.id,
+                "exercise_plan_id": gen["exercise_plan_id"],
+                "week_key": "2026-W48",
+                "day": "Monday",
+                "workout": True,
+                "completed": True,
+            },
+            format="json",
+        )
+        self.assertEqual(r_workout.status_code, 200)
+
+        w48 = self.api.get(f"/api/schedule?client_id={self.client_obj.id}&week_key=2026-W48").json()
+        mon48 = w48["days"][0]
+        self.assertTrue(mon48["meals"][0]["completed"])
+        self.assertTrue(mon48["workout"]["completed"])
+
+        # Next calendar week starts fresh automatically
+        w49 = self.api.get(f"/api/schedule?client_id={self.client_obj.id}&week_key=2026-W49").json()
+        mon49 = w49["days"][0]
+        self.assertFalse(mon49["meals"][0]["completed"])
+        self.assertFalse(mon49["workout"]["completed"])

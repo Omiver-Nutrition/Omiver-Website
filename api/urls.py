@@ -3,12 +3,15 @@ from . import views
 
 urlpatterns = [
     path("", views.index, name="index"),
-    # meal plan api
+    # meal plan & weekly schedule api
     path("mealPlan", views.meal_plan, name="meal_plan"),
     path("mealPlan/generate/<int:client_id>",views.generate_mealPlan,name="generate_mealPlan"),
     path("mealPlan/<int:pk>/update-items", views.update_meal_plan_items, name="update_meal_plan_items"),
     path("mealPlan/<int:pk>/reprompt", views.reprompt_meal_item, name="reprompt_meal_item"),
     path("exercise-plans", views.list_exercise_plans, name="list_exercise_plans"),
+    path("schedule", views.get_schedule, name="get_schedule"),
+    path("schedule/generate", views.generate_schedule, name="generate_schedule"),
+    path("schedule/completion", views.update_schedule_completion, name="update_schedule_completion"),
     # client api
     path("client", views.create_client, name="create_client"),
     path("client/<int:pk>", views.client_handler, name="client_handler"),
