@@ -28,10 +28,13 @@ def track_user_password_change(sender, instance, raw=False, update_fields=None, 
 def _dispatch_password_changed(user_id, changed_at):
     from core.notifications import notify_password_changed
 
-    user = User.objects.filter(pk=user_id, is_active=True).first()
-    if user is None:
-        return
-    notify_password_changed(user, changed_at=changed_at)
+    try:
+        user = User.objects.filter(pk=user_id, is_active=True).first()
+        if user is None:
+            return
+        notify_password_changed(user, changed_at=changed_at)
+    except Exception:
+        logger.exception("Password-change post-commit notification dispatch failed for user %s", user_id)
 
 
 @receiver(post_save, sender=User, dispatch_uid="core_dispatch_user_password_change")

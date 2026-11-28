@@ -87,7 +87,11 @@ def notify_password_changed(user, changed_at=None):
         "Profile -> Settings -> Change Password.\n"
     )
 
-    client = Client.objects.filter(user=user).first()
+    try:
+        client = Client.objects.filter(user=user).first()
+    except Exception as exc:
+        logger.warning("Client lookup failed during password-change notification for user %s: %s", user.pk, exc)
+        client = None
     notified_in_app = False
     if client is not None:
         try:

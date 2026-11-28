@@ -397,3 +397,19 @@ class ChangePasswordEndpointTests(TestCase):
             Notification.objects.filter(recipient=self.client_profile, kind="system").count(),
             1,
         )
+
+
+    def test_post_commit_lookup_failure_fails_open(self):
+        user = User.objects.create_user(
+            username="db-blip@example.com",
+            email="db-blip@example.com",
+            password="OmiverSecure2026!",
+        )
+
+        with patch("core.notifications.Client.objects.filter", side_effect=RuntimeError("DB blip")):
+            with self.captureOnCommitCallbacks(execute=True):
+                user.set_password("NewOmiverSecure2026!")
+                user.save(update_fields=["password"])
+
+        user.refresh_from_db()
+        self.assertTrue(user.check_password("NewOmiverSecure2026!"))
