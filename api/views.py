@@ -2,7 +2,8 @@ import stripe
 import os
 import csv
 import logging
-from datetime import datetime
+import secrets
+from datetime import datetime, timedelta
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,7 @@ from django.contrib.auth import logout
 from django.contrib.auth.models import User
 from django.contrib.auth.tokens import default_token_generator
 from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.hashers import check_password, make_password
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.utils.encoding import force_bytes, force_str
 from django.core.mail import send_mail
@@ -50,6 +52,7 @@ from .serializer import (
     BiomarkerTestSerializer, BiomarkerTestDetailSerializer,
     ClientPaymentHistorySerializer, ProviderPatientSerializer,
     ShippingAddressSerializer, RecommendationSerializer, KitCollectionSerializer,
+    NotificationSerializer,
 )
 from core.models import (
     MealPlan, ExercisePlan, Client, TestKit, Order, DeliveryEvent,
@@ -58,7 +61,7 @@ from core.models import (
     PaymentInfo, BillingAddress, Purchase, ShippingInfo,
     ShippingAddress,
     Biomarker, BiomarkerTest, BiomarkerResult, BiomarkerReport,
-    Membership, Recommendation, KitCollection,
+    Membership, Recommendation, KitCollection, Notification, TemporaryPassword,
 )
 from .barcode_manager import (
     BarcodeManager,
@@ -381,16 +384,82 @@ def password_reset_confirm(request):
 class PasswordRecoveryThrottle(ScopedRateThrottle):
     scope = "password_recovery"
 
+TEMP_PASSWORD_TTL_MINUTES = 30
+TEMP_PASSWORD_MAX_ATTEMPTS = 5
+
+
+def _generate_temporary_password() -> str:
+    upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    lower = "abcdefghijkmnopqrstuvwxyz"
+    digits = "23456789"
+    alphabet = upper + lower + digits
+    rng = secrets.SystemRandom()
+    chars = [
+        rng.choice(upper),
+        rng.choice(upper),
+        rng.choice(lower),
+        rng.choice(lower),
+        rng.choice(digits),
+        rng.choice(digits),
+        *(rng.choice(alphabet) for _ in range(6)),
+    ]
+    rng.shuffle(chars)
+    return "".join(chars)
+
+
+def _resolve_user_and_recipient_email(identifier: str):
+    ident = (identifier or "").strip()
+    if not ident:
+        return None, None
+
+    user = User.objects.filter(username__iexact=ident).first()
+    if user is not None:
+        recipient = user.email or (user.username if "@" in user.username else "")
+        if not recipient:
+            linked = Client.objects.filter(user=user).first()
+            recipient = linked.email if linked else ""
+        return user, recipient or None
+
+    user = User.objects.filter(email__iexact=ident).first()
+    if user is not None:
+        return user, user.email or None
+
+    client = Client.objects.select_related("user").filter(email__iexact=ident, user__isnull=False).first()
+    if client is not None and client.user is not None:
+        return client.user, client.email or None
+
+    return None, None
+
+
+def _verify_temporary_password(user: User, candidate: str, *, consume: bool) -> bool:
+    tp = TemporaryPassword.objects.filter(user=user).first()
+    if tp is None:
+        return False
+    if tp.is_expired() or tp.attempts >= TEMP_PASSWORD_MAX_ATTEMPTS:
+        tp.delete()
+        return False
+    if check_password(candidate, tp.password_hash):
+        if consume:
+            tp.delete()
+        return True
+    tp.attempts += 1
+    if tp.attempts >= TEMP_PASSWORD_MAX_ATTEMPTS:
+        tp.delete()
+    else:
+        tp.save(update_fields=["attempts"])
+    return False
+
+
 @extend_schema(
-    summary="Get security question for password recovery",
-    description="Accepts email to retrieve the user's configured security question.",
+    summary="Send temporary password for password recovery",
+    description="Generates a short-lived temporary password and emails it to the user.",
     request=inline_serializer(
-        name="GetSecurityQuestionRequest",
+        name="SendTemporaryPasswordRequest",
         fields={"email": serializers.EmailField()},
     ),
     responses={200: inline_serializer(
-        name="GetSecurityQuestionResponse",
-        fields={"security_question": serializers.CharField(), "security_question_display": serializers.CharField()}
+        name="SendTemporaryPasswordResponse",
+        fields={"message": serializers.CharField()},
     )},
     tags=["Auth"],
 )
@@ -398,125 +467,105 @@ class PasswordRecoveryThrottle(ScopedRateThrottle):
 @permission_classes([AllowAny])
 @authentication_classes([])
 @throttle_classes([PasswordRecoveryThrottle])
-def get_security_question(request):
+def send_temporary_password(request):
     request.throttle_scope = "password_recovery"
     email = (request.data.get("email") or "").strip()
     if not email:
         return Response({"message": "Email is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-    default_response = Response({
-        "security_question": "default",
-        "security_question_display": "What was the name of your first pet?"
-    }, status=status.HTTP_200_OK)
+    generic_message = "If an account exists for that email, a temporary password has been sent."
+    user, recipient_email = _resolve_user_and_recipient_email(email)
+    if user is None or not user.is_active or not recipient_email:
+        return Response({"message": generic_message}, status=status.HTTP_200_OK)
 
+    temp_password = _generate_temporary_password()
+    expires_at = timezone.now() + timedelta(minutes=TEMP_PASSWORD_TTL_MINUTES)
+    from_email = (
+        getattr(settings, "DEFAULT_FROM_EMAIL", None)
+        or getattr(settings, "EMAIL_HOST_USER", None)
+        or "noreply@omiver.me"
+    )
+    subject = "Your Omiver temporary password"
+    body = (
+        "Hi,\n\n"
+        "We received a request to reset your Omiver password.\n\n"
+        f"Your temporary password is: {temp_password}\n\n"
+        f"This temporary password expires in {TEMP_PASSWORD_TTL_MINUTES} minutes. "
+        "You can enter it on the password reset page to choose a new password, "
+        "or sign in with it directly.\n\n"
+        "If you did not request this, you can safely ignore this email — your "
+        "existing password has not been changed.\n"
+    )
     try:
-        user = User.objects.get(username=email)
-        client = Client.objects.get(user=user)
-    except (User.DoesNotExist, Client.DoesNotExist):
-        return default_response
+        send_mail(subject, body, from_email, [recipient_email], fail_silently=False)
+    except Exception:
+        logger.exception("Failed to send temporary password email")
+        return Response(
+            {"message": "Failed to send temporary password email. Please try again later."},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
 
-    if not client.security_question or not client.security_answer:
-        return default_response
-
-    question_display = dict(Client.SECURITY_QUESTIONS).get(client.security_question, "")
-    return Response({
-        "security_question": client.security_question,
-        "security_question_display": question_display
-    }, status=status.HTTP_200_OK)
+    TemporaryPassword.objects.update_or_create(
+        user=user,
+        defaults={
+            "password_hash": make_password(temp_password),
+            "expires_at": expires_at,
+            "attempts": 0,
+        },
+    )
+    return Response({"message": generic_message}, status=status.HTTP_200_OK)
 
 
 @extend_schema(
-    summary="Verify security question answer",
-    description="Accepts email, security_question, and security_answer. If valid, returns a temporary signed reset token.",
+    summary="Reset password using emailed temporary password",
+    description="Verifies the emailed temporary password and sets a new password.",
     request=inline_serializer(
-        name="VerifySecurityQuestionAnswerRequest",
+        name="ResetPasswordWithTempRequest",
         fields={
             "email": serializers.EmailField(),
-            "security_question": serializers.CharField(),
-            "security_answer": serializers.CharField(),
+            "temporary_password": serializers.CharField(),
+            "new_password": serializers.CharField(),
         },
     ),
-    responses={200: inline_serializer(name="VerifySecurityQuestionAnswerResponse", fields={"token": serializers.CharField()} )},
+    responses={200: inline_serializer(
+        name="ResetPasswordWithTempResponse",
+        fields={"message": serializers.CharField()},
+    )},
     tags=["Auth"],
 )
 @api_view(["POST"])
 @permission_classes([AllowAny])
 @authentication_classes([])
 @throttle_classes([PasswordRecoveryThrottle])
-def verify_security_question_answer(request):
+def reset_password_with_temp_password(request):
     request.throttle_scope = "password_recovery"
     email = (request.data.get("email") or "").strip()
-    security_question = request.data.get("security_question")
-    security_answer = (request.data.get("security_answer") or "").strip().lower()
+    temporary_password = (request.data.get("temporary_password") or "").strip()
+    new_password = request.data.get("new_password") or ""
 
-    if not email or not security_question or not security_answer:
-        return Response({"message": "email, security_question, and security_answer are required"}, status=status.HTTP_400_BAD_REQUEST)
+    if not email or not temporary_password or not new_password:
+        return Response(
+            {"message": "email, temporary_password, and new_password are required"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
-    try:
-        user = User.objects.get(username=email)
-        client = Client.objects.get(user=user)
-    except (User.DoesNotExist, Client.DoesNotExist):
-        return Response({"message": "Invalid security answer"}, status=status.HTTP_400_BAD_REQUEST)
+    user, _ = _resolve_user_and_recipient_email(email)
+    if user is None or not user.is_active:
+        return Response({"message": "Invalid or expired temporary password"}, status=status.HTTP_400_BAD_REQUEST)
 
-    if not client.security_question or not client.security_answer:
-        return Response({"message": "Invalid security answer"}, status=status.HTTP_400_BAD_REQUEST)
+    if not _verify_temporary_password(user, temporary_password, consume=False):
+        return Response({"message": "Invalid or expired temporary password"}, status=status.HTTP_400_BAD_REQUEST)
 
-    if client.security_question != security_question:
-        return Response({"message": "Invalid security answer"}, status=status.HTTP_400_BAD_REQUEST)
-
-    from django.contrib.auth.hashers import check_password
-    if not check_password(security_answer, client.security_answer):
-        return Response({"message": "Invalid security answer"}, status=status.HTTP_400_BAD_REQUEST)
-
-    from django.core import signing
-    token = signing.dumps({"user_id": user.pk, "purpose": "password-recovery"})
-    return Response({"token": token}, status=status.HTTP_200_OK)
-
-
-@extend_schema(
-    summary="Reset password with recovery token",
-    description="Accepts a temporary signed reset token and new_password to complete password recovery.",
-    request=inline_serializer(
-        name="ResetPasswordWithTokenRequest",
-        fields={
-            "token": serializers.CharField(),
-            "new_password": serializers.CharField(),
-        },
-    ),
-    responses={200: inline_serializer(name="ResetPasswordWithTokenResponse", fields={"message": serializers.CharField()} )},
-    tags=["Auth"],
-)
-@api_view(["POST"])
-@permission_classes([AllowAny])
-@authentication_classes([])
-def reset_password_with_token(request):
-    token = request.data.get("token")
-    new_password = request.data.get("new_password")
-
-    if not token or not new_password:
-        return Response({"message": "token and new_password are required"}, status=status.HTTP_400_BAD_REQUEST)
-
-    from django.core import signing
-    try:
-        data = signing.loads(token, max_age=600)  # expires in 10 minutes
-        if data.get("purpose") != "password-recovery":
-            raise signing.BadSignature()
-        user_id = data.get("user_id")
-        user = User.objects.get(pk=user_id)
-    except (signing.SignatureExpired, signing.BadSignature, User.DoesNotExist):
-        return Response({"message": "Invalid or expired token"}, status=status.HTTP_400_BAD_REQUEST)
-
-    # Validate new password strength
     try:
         validate_password(new_password, user=user)
     except ValidationError as exc:
         return Response({"password": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
 
     user.set_password(new_password)
-    user.save()
+    user.save(update_fields=["password"])
+    TemporaryPassword.objects.filter(user=user).delete()
     Token.objects.filter(user=user).delete()
     return Response({"message": "Password has been reset successfully"}, status=status.HTTP_200_OK)
-
 
 
 @extend_schema(
@@ -669,10 +718,25 @@ def get_all_pricing_tiers(request):
 @authentication_classes([])
 def login_handler(request):
     data = request.data
-    user = authenticate(username=data.get('username'), password=data.get('password'))
+    raw_username = (data.get("username") or "").strip()
+    raw_password = data.get("password") or ""
+    user = authenticate(username=raw_username, password=raw_password)
+    if user is not None:
+        TemporaryPassword.objects.filter(user=user).delete()
+    elif raw_username and raw_password:
+        cand_user, _ = _resolve_user_and_recipient_email(raw_username)
+        if cand_user is not None and cand_user.is_active:
+            user = authenticate(username=cand_user.username, password=raw_password)
+            if user is not None:
+                TemporaryPassword.objects.filter(user=user).delete()
+            elif _verify_temporary_password(cand_user, raw_password, consume=True):
+                cand_user.set_password(raw_password)
+                cand_user.save(update_fields=["password"])
+                Token.objects.filter(user=cand_user).delete()
+                cand_user.backend = "django.contrib.auth.backends.ModelBackend"
+                user = cand_user
     if user is None:
         return Response({"error": "invalid credential"}, status.HTTP_401_UNAUTHORIZED)
-
     login(request, user)
     try:
         user = User.objects.get(username=user.username)
@@ -3887,3 +3951,63 @@ def list_exercise_plans(request):
 
     plans = ExercisePlan.objects.filter(client_id=client_id).order_by("-created_at")
     return Response(ExercisePlanSerializer(plans, many=True).data, status=status.HTTP_200_OK)
+
+
+def _notification_client(request):
+    return Client.objects.filter(user=request.user).first()
+
+
+@extend_schema(
+    summary="List my notifications",
+    description="Return the authenticated client's notifications, newest first. Use ?unread=1 to only show unread.",
+    parameters=[OpenApiParameter(name="unread", type=int, required=False)],
+    responses={200: NotificationSerializer(many=True)},
+    tags=["Notifications"],
+)
+@api_view(["GET"])
+def list_notifications(request):
+    client = _notification_client(request)
+    if client is None:
+        return Response({"error": "No client profile is linked to this account"}, status=status.HTTP_404_NOT_FOUND)
+    notes = Notification.objects.filter(recipient=client).order_by("-created_at")
+    if request.GET.get("unread") in ("1", "true", "True"):
+        notes = notes.filter(is_read=False)
+    return Response({
+        "unread_count": Notification.objects.filter(recipient=client, is_read=False).count(),
+        "results": NotificationSerializer(notes, many=True).data,
+    })
+
+
+@extend_schema(
+    summary="Mark one notification as read",
+    responses={200: NotificationSerializer()},
+    tags=["Notifications"],
+)
+@api_view(["POST"])
+def mark_notification_read(request, pk):
+    client = _notification_client(request)
+    if client is None:
+        return Response({"error": "No client profile is linked to this account"}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        note = Notification.objects.get(pk=pk, recipient=client)
+    except Notification.DoesNotExist:
+        return Response({"error": "Notification not found"}, status=status.HTTP_404_NOT_FOUND)
+    if not note.is_read:
+        note.is_read = True
+        note.read_at = timezone.now()
+        note.save(update_fields=["is_read", "read_at", "updated_at"])
+    return Response(NotificationSerializer(note).data)
+
+
+@extend_schema(
+    summary="Mark all my notifications as read",
+    responses={200: None},
+    tags=["Notifications"],
+)
+@api_view(["POST"])
+def mark_all_notifications_read(request):
+    client = _notification_client(request)
+    if client is None:
+        return Response({"error": "No client profile is linked to this account"}, status=status.HTTP_404_NOT_FOUND)
+    updated = Notification.objects.filter(recipient=client, is_read=False).update(is_read=True, read_at=timezone.now())
+    return Response({"marked_read": updated})

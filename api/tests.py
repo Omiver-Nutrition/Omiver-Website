@@ -32,6 +32,8 @@ from core.models import (
 	Recommendation,
 	TestKit,
 	ShippingAddress,
+	Notification,
+	TemporaryPassword,
 )
 
 
@@ -344,100 +346,111 @@ class ApiSmokeTests(TestCase):
 		user.refresh_from_db()
 		self.assertTrue(user.check_password("NewOmiverSecure2026!"))
 
-	def test_get_security_question_success(self):
-		from django.contrib.auth.hashers import make_password
-		user = User.objects.create_user(username="recovery-test@example.com", email="recovery-test@example.com", password="OmiverSecure2026!")
-		client = Client.objects.create(
-			user=user,
-			email="recovery-test@example.com",
-			security_question="PET",
-			security_answer=make_password("fluffy")
+	def test_send_temporary_password_emails_user_and_hides_existence(self):
+		from django.core import mail
+		user = User.objects.create_user(username="recovery-test@example.com", email="", password="OmiverSecure2026!")
+		Client.objects.create(user=user, email="recovery-test@example.com")
+
+		known = self.public_client.post(
+			reverse("send_temporary_password"),
+			{"email": "recovery-test@example.com"},
+			format="json",
 		)
-		payload = {"email": "recovery-test@example.com"}
-		response = self.public_client.post(reverse("get_security_question"), payload, format="json")
-		self.assertEqual(response.status_code, 200)
-		self.assertEqual(response.data["security_question"], "PET")
-		self.assertEqual(response.data["security_question_display"], "What was the name of your first pet?")
+		self.assertEqual(known.status_code, 200)
+		self.assertEqual(len(mail.outbox), 1)
+		self.assertEqual(mail.outbox[0].to, ["recovery-test@example.com"])
+		# Existing password must NOT be overwritten before temporary password is verified.
+		user.refresh_from_db()
+		self.assertTrue(user.check_password("OmiverSecure2026!"))
 
-	def test_get_security_question_does_not_leak_account_existence(self):
-		"""This endpoint is unauthenticated, so it must not be an oracle.
-
-		It previously answered 404 "User with this email does not exist" for
-		unknown addresses, which let anyone enumerate registered users. It now
-		returns an indistinguishable generic response.
-		"""
 		unknown = self.public_client.post(
-			reverse("get_security_question"),
+			reverse("send_temporary_password"),
 			{"email": "nonexistent@example.com"},
 			format="json",
 		)
 		self.assertEqual(unknown.status_code, 200)
-		self.assertNotIn("does not exist", str(unknown.data))
-		# Same status and same shape as a real account's response.
-		self.assertEqual(
-			set(unknown.data.keys()),
-			{"security_question", "security_question_display"},
-		)
+		self.assertEqual(unknown.data, known.data)
+		self.assertEqual(len(mail.outbox), 1)
 
-	def test_verify_security_question_answer_success(self):
-		from django.contrib.auth.hashers import make_password
-		user = User.objects.create_user(username="verify-success@example.com", email="verify-success@example.com", password="OmiverSecure2026!")
-		client = Client.objects.create(
-			user=user,
-			email="verify-success@example.com",
-			security_question="PET",
-			security_answer=make_password("fluffy")
-		)
-		payload = {
-			"email": "verify-success@example.com",
-			"security_question": "PET",
-			"security_answer": "fluffy",
-		}
-		response = self.public_client.post(reverse("verify_security_question_answer"), payload, format="json")
-		self.assertEqual(response.status_code, 200)
-		self.assertIn("token", response.data)
+	def test_reset_password_with_temp_password_flow(self):
+		import re
+		from django.core import mail
+		user = User.objects.create_user(username="temp-reset@example.com", password="OmiverSecure2026!")
+		Client.objects.create(user=user, email="temp-reset@example.com")
 
-	def test_verify_security_question_answer_fails(self):
-		from django.contrib.auth.hashers import make_password
-		user = User.objects.create_user(username="verify-fail@example.com", email="verify-fail@example.com", password="OmiverSecure2026!")
-		client = Client.objects.create(
-			user=user,
-			email="verify-fail@example.com",
-			security_question="PET",
-			security_answer=make_password("fluffy")
-		)
-		payload = {
-			"email": "verify-fail@example.com",
-			"security_question": "PET",
-			"security_answer": "wronganswer",
-		}
-		response = self.public_client.post(reverse("verify_security_question_answer"), payload, format="json")
-		self.assertEqual(response.status_code, 400)
-		self.assertEqual(response.data["message"], "Invalid security answer")
+		self.public_client.post(reverse("send_temporary_password"), {"email": "temp-reset@example.com"}, format="json")
+		match = re.search(r"Your temporary password is:\s*(\S+)", mail.outbox[-1].body)
+		self.assertIsNotNone(match)
+		temp_pw = match.group(1)
 
-	def test_reset_password_with_token_success(self):
-		user = User.objects.create_user(username="reset-token-success@example.com", email="reset-token-success@example.com", password="OmiverSecure2026!")
-		from django.core import signing
-		token = signing.dumps({"user_id": user.pk, "purpose": "password-recovery"})
-		payload = {
-			"token": token,
-			"new_password": "NewOmiverSecure2026!",
-		}
-		response = self.public_client.post(reverse("reset_password_with_token"), payload, format="json")
-		self.assertEqual(response.status_code, 200)
-		self.assertEqual(response.data["message"], "Password has been reset successfully")
+		# Weak new_password fails validation without consuming the temporary password.
+		weak = self.public_client.post(
+			reverse("reset_password_with_temp_password"),
+			{"email": "temp-reset@example.com", "temporary_password": temp_pw, "new_password": "short"},
+			format="json",
+		)
+		self.assertEqual(weak.status_code, 400)
+		self.assertIn("password", weak.data)
+
+		ok = self.public_client.post(
+			reverse("reset_password_with_temp_password"),
+			{"email": "temp-reset@example.com", "temporary_password": temp_pw, "new_password": "NewOmiverSecure2026!"},
+			format="json",
+		)
+		self.assertEqual(ok.status_code, 200)
 		user.refresh_from_db()
 		self.assertTrue(user.check_password("NewOmiverSecure2026!"))
+		self.assertFalse(TemporaryPassword.objects.filter(user=user).exists())
 
-	def test_reset_password_with_token_invalid_fails(self):
-		payload = {
-			"token": "invalidtokenstring",
-			"new_password": "NewOmiverSecure2026!",
-		}
-		response = self.public_client.post(reverse("reset_password_with_token"), payload, format="json")
-		self.assertEqual(response.status_code, 400)
-		self.assertEqual(response.data["message"], "Invalid or expired token")
+		# Reusing consumed temporary password fails.
+		replay = self.public_client.post(
+			reverse("reset_password_with_temp_password"),
+			{"email": "temp-reset@example.com", "temporary_password": temp_pw, "new_password": "AnotherSecure2026!"},
+			format="json",
+		)
+		self.assertEqual(replay.status_code, 400)
 
+	def test_login_with_temporary_password_and_lockout_on_wrong_attempts(self):
+		import re
+		from django.core import mail
+		user = User.objects.create_user(username="temp-login@example.com", password="OmiverSecure2026!")
+		Client.objects.create(user=user, email="temp-login@example.com", first_name="Temp", last_name="Login")
+
+		self.public_client.post(reverse("send_temporary_password"), {"email": "temp-login@example.com"}, format="json")
+		temp_pw = re.search(r"Your temporary password is:\s*(\S+)", mail.outbox[-1].body).group(1)
+
+		# Direct sign-in with the emailed temporary password succeeds and promotes it.
+		login_res = self.public_client.post(
+			reverse("login"),
+			{"username": "temp-login@example.com", "password": temp_pw},
+			format="json",
+		)
+		self.assertEqual(login_res.status_code, 200)
+		self.assertIn("token", login_res.data)
+		user.refresh_from_db()
+		self.assertTrue(user.check_password(temp_pw))
+		self.assertFalse(TemporaryPassword.objects.filter(user=user).exists())
+
+		# Issue another temp password and verify 5 wrong attempts invalidate it.
+		from django.contrib.auth.hashers import make_password
+		TemporaryPassword.objects.create(
+			user=user,
+			password_hash=make_password("ValidTemp99AA"),
+			expires_at=timezone.now() + timedelta(minutes=30),
+		)
+		for _ in range(5):
+			bad = self.public_client.post(
+				reverse("login"),
+				{"username": "temp-login@example.com", "password": "WrongPassword123"},
+				format="json",
+			)
+			self.assertEqual(bad.status_code, 401)
+		after_lockout = self.public_client.post(
+			reverse("login"),
+			{"username": "temp-login@example.com", "password": "ValidTemp99AA"},
+			format="json",
+		)
+		self.assertEqual(after_lockout.status_code, 401)
 	def test_default_shipping_address_endpoint(self):
 		# create two addresses, one default
 		ShippingAddress.objects.create(
@@ -1240,3 +1253,31 @@ class ApiSmokeTests(TestCase):
 
 		# Verify AI recommendation draft was automatically triggered!
 		self.assertTrue(Recommendation.objects.filter(biomarker_test=test_run, status="DRAFT").exists())
+
+
+class NotificationTests(TestCase):
+	def setUp(self):
+		self.client = APIClient()
+		self.user = User.objects.create_user(username="notify@example.com", password="OmiverSecure2026!")
+		self.profile = Client.objects.create(user=self.user, email=self.user.username, first_name="Notify", last_name="User", type="INDIVIDUAL")
+		self.other = Client.objects.create(email="other@example.com", first_name="Other", last_name="User", type="INDIVIDUAL")
+		from core.notifications import notify_clients
+		notify_clients([self.profile, self.other], "Hello", "Welcome to Omiver", kind="system")
+
+	def test_list_only_own_notifications(self):
+		self.client.force_authenticate(user=self.user)
+		res = self.client.get("/api/notifications")
+		self.assertEqual(res.status_code, 200)
+		self.assertEqual(res.data["unread_count"], 1)
+		self.assertEqual(len(res.data["results"]), 1)
+		self.assertEqual(res.data["results"][0]["title"], "Hello")
+
+	def test_mark_read_scoped_to_owner(self):
+		other_note = Notification.objects.get(recipient=self.other)
+		self.client.force_authenticate(user=self.user)
+		res = self.client.post(f"/api/notifications/{other_note.pk}/read")
+		self.assertEqual(res.status_code, 404)
+		own_note = Notification.objects.get(recipient=self.profile)
+		res = self.client.post(f"/api/notifications/{own_note.pk}/read")
+		self.assertEqual(res.status_code, 200)
+		self.assertTrue(Notification.objects.get(pk=own_note.pk).is_read)

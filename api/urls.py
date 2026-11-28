@@ -28,9 +28,8 @@ urlpatterns = [
     # password reset via API for SPA
     path("password-reset", views.password_reset_request, name="password_reset_request"),
     path("password-reset/confirm", views.password_reset_confirm, name="password_reset_confirm"),
-    path("password-recovery/question", views.get_security_question, name="get_security_question"),
-    path("password-recovery/verify-answer", views.verify_security_question_answer, name="verify_security_question_answer"),
-    path("password-recovery/reset-with-token", views.reset_password_with_token, name="reset_password_with_token"),
+    path("password-recovery/send-temp-password", views.send_temporary_password, name="send_temporary_password"),
+    path("password-recovery/reset-with-temp-password", views.reset_password_with_temp_password, name="reset_password_with_temp_password"),
     # test kits
     path("kits", views.list_kits, name="list_kits"),
     # orders & shipping tracking
@@ -94,4 +93,8 @@ urlpatterns = [
     # Vendor Endpoints
     path("vendor/receive", views.vendor_receive_kit, name="vendor_receive_kit"),
     path("vendor/finish", views.vendor_finish_kit, name="vendor_finish_kit"),
+    path("notifications", views.list_notifications, name="list_notifications"),
+    path("notifications/<int:pk>/read", views.mark_notification_read, name="mark_notification_read"),
+    path("notifications/read-all", views.mark_all_notifications_read, name="mark_all_notifications_read"),
+
 ]

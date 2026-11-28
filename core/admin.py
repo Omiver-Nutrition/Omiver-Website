@@ -8,7 +8,8 @@ from django.utils.html import format_html
 from .models import (
     Client, TestKit, Order, KitBarcodeAssignment, DeliveryEvent, ShippingInfo, PaymentInfo, BillingAddress, Purchase, ShippingAddress,
     DietLog, ExerciseLog,
-    Biomarker, BiomarkerTest, BiomarkerResult, KitCollection, BiomarkerReport,
+    Biomarker, BiomarkerTest, BiomarkerResult, KitCollection, BiomarkerReport, ExercisePlan,
+    Notification,
 )
 
 
@@ -18,12 +19,12 @@ class DeliveryEventInline(admin.TabularInline):
     readonly_fields = ("timestamp",)
 
 
-#@admin.register(Client)
-#class ClientAdmin(admin.ModelAdmin):
-#    list_display = ("id", "email", "first_name", "last_name", "type", "created_at")
-#    search_fields = ("email", "first_name", "last_name", "referral_code")
-#    list_filter = ("type", "created_at")
-#    raw_id_fields = ("user", "referred_by")
+@admin.register(Client)
+class ClientAdmin(admin.ModelAdmin):
+    list_display = ("id", "email", "type", "created_at")
+    search_fields = ("email", "referral_code")
+    list_filter = ("type", "created_at")
+    raw_id_fields = ("user", "referred_by")
 
 
 class BillingAddressInline(admin.StackedInline):
@@ -435,4 +436,64 @@ class KitCollectionAdmin(admin.ModelAdmin):
 class BiomarkerReportAdmin(admin.ModelAdmin):
     list_display = ("primary_id", "client", "created_at")
     list_filter = ("created_at",)
-    search_fields = ("client__email", "client__first_name", "client__last_name", "report")
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    list_display = ("id", "recipient", "title", "kind", "is_read", "created_at")
+    list_filter = ("kind", "is_read", "created_at")
+    search_fields = ("recipient__email", "title", "body")
+    autocomplete_fields = ("recipient", "created_by")
+    readonly_fields = ("created_at", "updated_at", "read_at")
+    actions = ["mark_as_read", "mark_as_unread"]
+
+    def mark_as_read(self, request, queryset):
+        updated = queryset.filter(is_read=False).update(is_read=True, read_at=timezone.now())
+        self.message_user(request, f"Marked {updated} notification(s) as read.")
+
+    def mark_as_unread(self, request, queryset):
+        updated = queryset.filter(is_read=True).update(is_read=False, read_at=None)
+        self.message_user(request, f"Marked {updated} notification(s) as unread.")
+
+    def get_urls(self):
+        urls = super().get_urls()
+        from django import forms
+        from django.shortcuts import redirect, render
+        from django.contrib import messages as _messages
+        from core.notifications import notify_clients
+
+        def _send_view(request):
+            if request.method == "POST":
+                title = request.POST.get("title", "").strip()
+                body = request.POST.get("body", "").strip()
+                kind = request.POST.get("kind", "general")
+                audience = request.POST.get("audience", "individual")
+                if not title or not body:
+                    _messages.error(request, "Title and body are required.")
+                    return redirect("admin:core_notification_send")
+                if audience == "individual":
+                    clients = Client.objects.filter(type="INDIVIDUAL")
+                elif audience == "provider":
+                    clients = Client.objects.filter(type="PROVIDER")
+                elif audience == "selected":
+                    ids = [int(x) for x in request.POST.getlist("clients") if x.isdigit()]
+                    clients = Client.objects.filter(pk__in=ids)
+                else:
+                    clients = Client.objects.all()
+                sent = notify_clients(clients, title, body, kind=kind, created_by=request.user, send_email=bool(request.POST.get("send_email")))
+                _messages.success(request, f"Sent {sent} notification(s).")
+                return redirect("admin:core_notification_changelist")
+
+            class _SendForm(forms.Form):
+                title = forms.CharField(max_length=200)
+                body = forms.CharField(widget=forms.Textarea)
+                kind = forms.ChoiceField(choices=Notification.KIND_CHOICES)
+                audience = forms.ChoiceField(choices=[("individual", "All INDIVIDUAL"), ("provider", "All PROVIDER"), ("selected", "Selected clients"), ("all", "All clients")])
+                clients = forms.ModelMultipleChoiceField(queryset=Client.objects.all(), required=False, widget=forms.SelectMultiple(attrs={"size": 12}))
+                send_email = forms.BooleanField(required=False, help_text="Also email each recipient via SMTP (noreply@omiver.me)")
+
+            context = {**self.admin_site.each_context(request), "title": "Send notification", "form": _SendForm(), "opts": self.model._meta}
+            return render(request, "admin/send_notification.html", context)
+
+        urls = [path("send/", self.admin_site.admin_view(_send_view), name="core_notification_send")] + urls
+        return urls

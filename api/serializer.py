@@ -860,6 +860,13 @@ class RecommendationSerializer(serializers.ModelSerializer):
         ]
 
 
+class NotificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Notification
+        fields = ["id", "title", "body", "kind", "is_read", "read_at", "created_at"]
+        read_only_fields = fields
+
+
 
 
 

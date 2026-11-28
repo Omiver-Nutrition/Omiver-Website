@@ -259,10 +259,11 @@ COMPONENTS = ComponentsSettings(
     #    context_behavior="isolated",  # "django" | "isolated"
 )
 
-EMAIL_HOST = os.getenv("EMAIL_HOST", "omiver.me")
-EMAIL_PORT = os.getenv("EMAIL_PORT")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT") or "587")
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
-STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
-
 EMAIL_USE_TLS = True
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL") or EMAIL_HOST_USER or "noreply@omiver.me"
+SERVER_EMAIL = DEFAULT_FROM_EMAIL
+STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")

@@ -823,3 +823,77 @@ class ExercisePlan(models.Model):
     def __str__(self):
         return f"ExercisePlan #{self.id} for {self.client}"
 
+    id = models.AutoField(primary_key=True)
+    client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="exercise_plans")
+    biomarker_test = models.ForeignKey("BiomarkerTest", on_delete=models.SET_NULL, null=True, blank=True, related_name="exercise_plans")
+    summary = models.TextField(blank=True, help_text="Exercise programming overview")
+    frequency = models.CharField(max_length=100, blank=True, help_text="e.g. 3-4 sessions per week")
+    activities = models.JSONField(default=list, blank=True, help_text="List of individual exercise activities")
+    precautions = models.JSONField(default=list, blank=True, help_text="List of safety precautions")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"ExercisePlan #{self.id} for {self.client}"
+
+class Notification(models.Model):
+    KIND_CHOICES = [
+        ("general", "General"),
+        ("report", "Report"),
+        ("order", "Order"),
+        ("recommendation", "Recommendation"),
+        ("system", "System"),
+    ]
+
+    recipient = models.ForeignKey(
+        "Client",
+        on_delete=models.CASCADE,
+        related_name="notifications",
+    )
+    created_by = models.ForeignKey(
+        "auth.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sent_notifications",
+    )
+    title = models.CharField(max_length=200)
+    body = models.TextField()
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES, default="general")
+    is_read = models.BooleanField(default=False)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["recipient", "is_read", "-created_at"], name="core_notif_recipient_idx"),
+        ]
+
+    def __str__(self):
+        return f"Notification {self.id} for {self.recipient_id} ({self.kind})"
+
+
+class TemporaryPassword(models.Model):
+    """Short-lived hashed temporary password issued via email for password recovery."""
+
+    user = models.OneToOneField(
+        "auth.User",
+        on_delete=models.CASCADE,
+        related_name="temporary_password",
+    )
+    password_hash = models.CharField(max_length=255)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def is_expired(self):
+        return timezone.now() >= self.expires_at
+
+    def __str__(self):
+        return f"TemporaryPassword for user {self.user_id}"
+
