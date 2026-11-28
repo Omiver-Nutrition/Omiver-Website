@@ -266,3 +266,134 @@ class PasswordChangeRollbackTests(TransactionTestCase):
 
         self.assertEqual(len(mail.outbox), 0)
         self.assertEqual(Notification.objects.filter(recipient=client).count(), 0)
+
+
+@override_settings(
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    FRONTEND_URL="https://www.omiver.me/app",
+)
+class ChangePasswordEndpointTests(TestCase):
+    def setUp(self):
+        from datetime import timedelta
+        from django.contrib.auth.hashers import make_password
+        from rest_framework.authtoken.models import Token
+        from core.models import TemporaryPassword
+
+        self.user = User.objects.create_user(
+            username="changer@example.com",
+            email="changer@example.com",
+            password="OmiverSecure2026!",
+        )
+        self.client_profile = Client.objects.create(
+            user=self.user,
+            email="changer@example.com",
+            first_name="Change",
+            last_name="Tester",
+        )
+        self.token = Token.objects.create(user=self.user)
+        TemporaryPassword.objects.create(
+            user=self.user,
+            password_hash=make_password("TempPass99AA"),
+            expires_at=timezone.now() + timedelta(minutes=30),
+        )
+        self.auth_client = APIClient()
+        self.auth_client.credentials(HTTP_AUTHORIZATION=f"Token {self.token.key}")
+        self.anon_client = APIClient()
+        mail.outbox.clear()
+
+    def test_unauthenticated_request_rejected(self):
+        res = self.anon_client.post(
+            reverse("change_password"),
+            {"current_password": "OmiverSecure2026!", "new_password": "BrandNewSecure2026!"},
+            format="json",
+        )
+        self.assertIn(res.status_code, (401, 403))
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_missing_fields_returns_400(self):
+        res = self.auth_client.post(reverse("change_password"), {"current_password": "OmiverSecure2026!"}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("message", res.data)
+
+    def test_wrong_current_password_returns_400_and_does_not_notify(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.auth_client.post(
+                reverse("change_password"),
+                {"current_password": "WrongPassword123!", "new_password": "BrandNewSecure2026!"},
+                format="json",
+            )
+        self.assertEqual(res.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("OmiverSecure2026!"))
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_same_new_password_returns_400(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.auth_client.post(
+                reverse("change_password"),
+                {"current_password": "OmiverSecure2026!", "new_password": "OmiverSecure2026!"},
+                format="json",
+            )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_weak_new_password_returns_400(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.auth_client.post(
+                reverse("change_password"),
+                {"current_password": "OmiverSecure2026!", "new_password": "short"},
+                format="json",
+            )
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("password", res.data)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("OmiverSecure2026!"))
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_change_password_rotates_token_and_preserves_session(self):
+        from core.models import TemporaryPassword
+
+        old_token_key = self.token.key
+        # Also test session continuity alongside token auth
+        session_client = APIClient()
+        self.assertTrue(session_client.login(username="changer@example.com", password="OmiverSecure2026!"))
+        mail.outbox.clear()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            res = session_client.post(
+                reverse("change_password"),
+                {"current_password": "OmiverSecure2026!", "new_password": "BrandNewSecure2026!"},
+                format="json",
+            )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["message"], "Password changed successfully")
+        self.assertEqual(res.data["token_type"], "Token")
+        new_token_key = res.data["token"]
+        self.assertTrue(new_token_key)
+        self.assertNotEqual(new_token_key, old_token_key)
+
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("BrandNewSecure2026!"))
+        self.assertFalse(TemporaryPassword.objects.filter(user=self.user).exists())
+
+        # Old token is revoked; new token works; active session stays authenticated.
+        old_check = self.auth_client.get(reverse("verify_token"))
+        self.assertEqual(old_check.status_code, 401)
+
+        new_token_client = APIClient()
+        new_token_client.credentials(HTTP_AUTHORIZATION=f"Token {new_token_key}")
+        new_check = new_token_client.get(reverse("verify_token"))
+        self.assertEqual(new_check.status_code, 200)
+
+        session_check = session_client.get(reverse("verify_token"))
+        self.assertEqual(session_check.status_code, 200)
+
+        # Security alert email and in-app notification were emitted.
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["changer@example.com"])
+        self.assertEqual(mail.outbox[0].subject, "Your Omiver password was changed")
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.client_profile, kind="system").count(),
+            1,
+        )

@@ -28,7 +28,8 @@ urlpatterns = [
     path("login", views.login_handler, name="login"),
     path("logout", views.logout_handler, name="logout"),
     path("verify-token", views.verify_token_handler, name="verify_token"),
-    # password reset via API for SPA
+    # password reset & change via API for SPA
+    path("change-password", views.change_password, name="change_password"),
     path("password-reset", views.password_reset_request, name="password_reset_request"),
     path("password-reset/confirm", views.password_reset_confirm, name="password_reset_confirm"),
     path("password-recovery/send-temp-password", views.send_temporary_password, name="send_temporary_password"),

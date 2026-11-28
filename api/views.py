@@ -20,8 +20,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils.dateparse import parse_datetime
 from django.utils import timezone
 from django.http import HttpResponse
-from django.contrib.auth import authenticate, login
-from django.contrib.auth import logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.models import User
 from django.contrib.auth.tokens import default_token_generator
 from django.contrib.auth.password_validation import validate_password
@@ -36,7 +35,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.decorators import api_view, permission_classes, authentication_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework.authtoken.models import Token
 from drf_spectacular.utils import extend_schema, OpenApiParameter, inline_serializer
 from rest_framework import serializers
@@ -566,6 +565,90 @@ def reset_password_with_temp_password(request):
     TemporaryPassword.objects.filter(user=user).delete()
     Token.objects.filter(user=user).delete()
     return Response({"message": "Password has been reset successfully"}, status=status.HTTP_200_OK)
+
+
+class PasswordChangeThrottle(UserRateThrottle):
+    scope = "password_change"
+
+
+@extend_schema(
+    summary="Change authenticated user's password",
+    description=(
+        "Verifies the current password, updates to a validated new password, rotates "
+        "DRF auth tokens, preserves the current session, and triggers a security notification."
+    ),
+    request=inline_serializer(
+        name="ChangePasswordRequest",
+        fields={
+            "current_password": serializers.CharField(),
+            "new_password": serializers.CharField(),
+        },
+    ),
+    responses={
+        200: inline_serializer(
+            name="ChangePasswordResponse",
+            fields={
+                "message": serializers.CharField(),
+                "token": serializers.CharField(),
+                "token_type": serializers.CharField(),
+            },
+        )
+    },
+    tags=["Auth"],
+)
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@throttle_classes([PasswordChangeThrottle])
+def change_password(request):
+    current_password = request.data.get("current_password")
+    new_password = request.data.get("new_password")
+    if (
+        not isinstance(current_password, str)
+        or not isinstance(new_password, str)
+        or not current_password
+        or not new_password
+    ):
+        return Response(
+            {"message": "current_password and new_password are required"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    user = request.user
+    if not user.check_password(current_password):
+        return Response(
+            {"message": "Current password is incorrect"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if current_password == new_password:
+        return Response(
+            {"message": "New password must be different from your current password"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        validate_password(new_password, user=user)
+    except ValidationError as exc:
+        return Response({"password": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        user.set_password(new_password)
+        user.save(update_fields=["password"])
+        TemporaryPassword.objects.filter(user=user).delete()
+        Token.objects.filter(user=user).delete()
+        new_token = Token.objects.create(user=user)
+
+    if hasattr(request, "session"):
+        update_session_auth_hash(request, user)
+
+    return Response(
+        {
+            "message": "Password changed successfully",
+            "token": new_token.key,
+            "token_type": "Token",
+        },
+        status=status.HTTP_200_OK,
+    )
 
 
 @extend_schema(
