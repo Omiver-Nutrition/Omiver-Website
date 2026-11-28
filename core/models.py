@@ -711,6 +711,11 @@ class MealPlan(models.Model):
     id = models.AutoField(primary_key=True)
     timestamp = models.DateTimeField(auto_now_add=True)
     meals = models.TextField(help_text="JSON or comma-separated list of meals")
+    weekly_schedule = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Structured 7-day meal schedule and ISO-week completions",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -814,6 +819,11 @@ class ExercisePlan(models.Model):
     frequency = models.CharField(max_length=100, blank=True, help_text="e.g. 3-4 sessions per week")
     activities = models.JSONField(default=list, blank=True, help_text="List of individual exercise activities")
     precautions = models.JSONField(default=list, blank=True, help_text="List of safety precautions")
+    weekly_schedule = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Structured 7-day workout schedule and ISO-week completions",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -823,21 +833,6 @@ class ExercisePlan(models.Model):
     def __str__(self):
         return f"ExercisePlan #{self.id} for {self.client}"
 
-    id = models.AutoField(primary_key=True)
-    client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="exercise_plans")
-    biomarker_test = models.ForeignKey("BiomarkerTest", on_delete=models.SET_NULL, null=True, blank=True, related_name="exercise_plans")
-    summary = models.TextField(blank=True, help_text="Exercise programming overview")
-    frequency = models.CharField(max_length=100, blank=True, help_text="e.g. 3-4 sessions per week")
-    activities = models.JSONField(default=list, blank=True, help_text="List of individual exercise activities")
-    precautions = models.JSONField(default=list, blank=True, help_text="List of safety precautions")
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ["-created_at"]
-
-    def __str__(self):
-        return f"ExercisePlan #{self.id} for {self.client}"
 
 class Notification(models.Model):
     KIND_CHOICES = [
