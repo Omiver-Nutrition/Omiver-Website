@@ -2504,6 +2504,86 @@ def list_biomarker_reports(request):
 
 
 @extend_schema(
+    summary="Generate a new Biomarker Delta Report (Provider / Nutritionist)",
+    description=(
+        "Allows a provider/nutritionist (or staff) to generate and save a new multi-test "
+        "Biomarker Delta Report from the patient's chronological biomarker tests, health "
+        "profile, and dietary preferences."
+    ),
+    request=inline_serializer(
+        name="GenerateBiomarkerReportRequest",
+        fields={
+            "client_id": serializers.IntegerField(),
+            "test_ids": serializers.ListField(child=serializers.IntegerField(), required=False),
+            "clinician_notes": serializers.CharField(required=False, allow_blank=True),
+        },
+    ),
+    responses={201: BiomarkerReportSerializer()},
+    tags=["Biomarkers"],
+)
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def generate_biomarker_report_api(request):
+    caller = resolve_client(request)
+    is_provider = request.user.is_staff or request.user.is_superuser or (
+        caller is not None and caller.type == "PROVIDER"
+    )
+    if not is_provider:
+        return Response(
+            {"error": "Provider or nutritionist access required"},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    client_id = request.data.get("client_id")
+    if not client_id:
+        return Response({"error": "client_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+    target, err = require_self_or_provider(request, client_id)
+    if err:
+        return err
+
+    requested_test_ids = request.data.get("test_ids")
+    tests_qs = BiomarkerTest.objects.filter(client=target).prefetch_related("results__biomarker").order_by("recorded_at", "id")
+    if isinstance(requested_test_ids, list) and requested_test_ids:
+        tests_qs = tests_qs.filter(pk__in=requested_test_ids)
+
+    tests = list(tests_qs)
+    if not tests:
+        return Response(
+            {"error": "No biomarker tests found for this client"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    clinician_notes = str(request.data.get("clinician_notes") or "").strip()
+
+    from api.biomarker_report_generator import generate_biomarker_delta_report
+    report_html, source = generate_biomarker_delta_report(target, tests, clinician_notes=clinician_notes)
+
+    report = BiomarkerReport.objects.create(
+        client=target,
+        report=report_html,
+        test_ids=[t.id for t in tests],
+    )
+
+    try:
+        from core.notifications import notify_clients
+        notify_clients(
+            [target],
+            "New Biomarker Delta Report Ready",
+            "Your nutritionist has generated a new Biomarker Delta Report from your latest lab results. Open Reports to preview or download the PDF.",
+            kind="report",
+            created_by=request.user,
+            send_email=False,
+        )
+    except Exception as exc:
+        logger.warning("Failed to create report notification for client %s: %s", target.id, exc)
+
+    payload = dict(BiomarkerReportSerializer(report).data)
+    payload["generation_source"] = source
+    return Response(payload, status=status.HTTP_201_CREATED)
+
+
+@extend_schema(
     summary="Get biomarker test detail",
     description="Return a single biomarker test with all individual results.",
     responses={200: BiomarkerTestDetailSerializer, 404: None},

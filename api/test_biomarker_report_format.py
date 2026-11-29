@@ -232,3 +232,187 @@ class BiomarkerReportFormatterTests(TestCase):
         self.assertEqual(res.data[0]["primary_id"], report.primary_id)
         self.assertIn("parsed_report", res.data[0])
         self.assertEqual(len(res.data[0]["parsed_report"]["deltas"]), 2)
+
+
+class GenerateBiomarkerReportEndpointTests(TestCase):
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from core.models import Biomarker, BiomarkerResult, BiomarkerTest
+
+        self.provider_user = User.objects.create_user(
+            username="nutritionist@example.com",
+            email="nutritionist@example.com",
+            password="OmiverSecure2026!",
+        )
+        self.provider = Client.objects.create(
+            user=self.provider_user,
+            email="nutritionist@example.com",
+            first_name="Dr",
+            last_name="Nutri",
+            type="PROVIDER",
+        )
+
+        self.patient_user = User.objects.create_user(
+            username="patient-delta@example.com",
+            email="patient-delta@example.com",
+            password="OmiverSecure2026!",
+        )
+        self.patient = Client.objects.create(
+            user=self.patient_user,
+            email="patient-delta@example.com",
+            first_name="Jamie",
+            last_name="Patel",
+            type="INDIVIDUAL",
+            referred_by=self.provider,
+            dietary_preferences="Mediterranean",
+            allergies="Peanuts",
+            fitness_goal="Fat loss",
+            nutritional_goal="Lower inflammation",
+            height=68,
+            weight=165,
+        )
+
+        self.unrelated_patient_user = User.objects.create_user(
+            username="other-patient@example.com",
+            email="other-patient@example.com",
+            password="OmiverSecure2026!",
+        )
+        self.unrelated_patient = Client.objects.create(
+            user=self.unrelated_patient_user,
+            email="other-patient@example.com",
+            first_name="Other",
+            last_name="Patient",
+            type="INDIVIDUAL",
+        )
+
+        self.bm_lactate = Biomarker.objects.create(
+            name="Lactate",
+            category="METABOLIC",
+            range_min=0.5,
+            range_max=2.2,
+            optimal_min=0.5,
+            optimal_max=1.5,
+            unit="mmol/L",
+        )
+        self.bm_crp = Biomarker.objects.create(
+            name="hs-CRP",
+            category="INFLAMMATION",
+            range_min=0.0,
+            range_max=3.0,
+            optimal_min=0.0,
+            optimal_max=1.0,
+            unit="mg/L",
+        )
+
+        now = timezone.now()
+        self.test1 = BiomarkerTest.objects.create(client=self.patient, recorded_at=now - timedelta(days=30))
+        self.test2 = BiomarkerTest.objects.create(client=self.patient, recorded_at=now)
+        BiomarkerResult.objects.create(test=self.test1, biomarker=self.bm_lactate, value=1.2)
+        BiomarkerResult.objects.create(test=self.test2, biomarker=self.bm_lactate, value=2.8)
+        BiomarkerResult.objects.create(test=self.test1, biomarker=self.bm_crp, value=2.5)
+        BiomarkerResult.objects.create(test=self.test2, biomarker=self.bm_crp, value=0.9)
+
+        self.provider_api = APIClient()
+        self.provider_api.force_authenticate(user=self.provider_user)
+
+        self.patient_api = APIClient()
+        self.patient_api.force_authenticate(user=self.patient_user)
+
+    def test_individual_patient_cannot_trigger_nutritionist_report_generation(self):
+        res = self.patient_api.post(
+            "/api/biomarker-reports/generate",
+            {"client_id": self.patient.id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_provider_cannot_generate_for_unrelated_patient(self):
+        res = self.provider_api.post(
+            "/api/biomarker-reports/generate",
+            {"client_id": self.unrelated_patient.id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_returns_400_when_client_has_no_biomarker_tests(self):
+        empty_patient = Client.objects.create(
+            email="notests@example.com",
+            first_name="No",
+            last_name="Tests",
+            type="INDIVIDUAL",
+            referred_by=self.provider,
+        )
+        res = self.provider_api.post(
+            "/api/biomarker-reports/generate",
+            {"client_id": empty_patient.id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_provider_generates_delta_report_via_llm_microservice(self):
+        from unittest.mock import MagicMock, patch
+
+        fake_resp = MagicMock()
+        fake_resp.status_code = 200
+        fake_resp.json.return_value = {"report": f"```html\n{SAMPLE_DELTA_HTML}\n```"}
+
+        with patch("api.biomarker_report_generator.requests.post", return_value=fake_resp) as mock_post:
+            res = self.provider_api.post(
+                "/api/biomarker-reports/generate",
+                {
+                    "client_id": self.patient.id,
+                    "clinician_notes": "Focus on lactate clearance and Mediterranean meals.",
+                },
+                format="json",
+            )
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["client"], self.patient.id)
+        self.assertEqual(res.data["test_ids"], [self.test1.id, self.test2.id])
+        self.assertEqual(res.data["generation_source"], "llm")
+        self.assertIn("parsed_report", res.data)
+        self.assertEqual(len(res.data["parsed_report"]["deltas"]), 2)
+        self.assertFalse(res.data["report"].startswith("```"))
+
+        # Verify person_info sent to /api/rag/report includes preferences & test readings
+        sent_payload = mock_post.call_args.kwargs["json"]
+        self.assertEqual(sent_payload["person_info"]["dietary_preferences"], "Mediterranean")
+        self.assertEqual(sent_payload["person_info"]["allergies"], "Peanuts")
+        self.assertEqual(len(sent_payload["person_info"]["tests"]), 2)
+        self.assertIn("lactate clearance", sent_payload["person_info"]["clinician_notes"].lower())
+
+        # Saved in DB and downloadable as PDF
+        report_id = res.data["primary_id"]
+        self.assertTrue(BiomarkerReport.objects.filter(pk=report_id, client=self.patient).exists())
+        pdf_res = self.provider_api.get(f"/api/biomarker-reports/{report_id}/pdf")
+        self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(pdf_res.content.startswith(b"%PDF-1.4"))
+
+    def test_provider_falls_back_cleanly_when_llm_unavailable(self):
+        from unittest.mock import patch
+
+        with patch("api.biomarker_report_generator.requests.post", side_effect=RuntimeError("LLM offline")):
+            res = self.provider_api.post(
+                "/api/biomarker-reports/generate",
+                {
+                    "client_id": self.patient.id,
+                    "clinician_notes": "Keep peanut-free.",
+                },
+                format="json",
+            )
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["generation_source"], "fallback")
+        parsed = res.data["parsed_report"]
+        self.assertEqual(len(parsed["timeline"]), 2)
+        names = [d["name"] for d in parsed["deltas"]]
+        self.assertIn("Lactate", names)
+        self.assertIn("hs-CRP", names)
+        self.assertTrue(len(parsed["plan_sections"]) >= 2)
+        # Resulting fallback report also renders a valid PDF
+        pdf_res = self.provider_api.get(f"/api/biomarker-reports/{res.data['primary_id']}/pdf")
+        self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
+        text = _extract_pdf_text(pdf_res.content)
+        self.assertIn("Lactate", text)
+        self.assertIn("hs-CRP", text)
