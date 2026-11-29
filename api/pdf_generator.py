@@ -17,8 +17,13 @@ class SimplePDFBuilder:
     MARGIN_TOP = 45.0
     MARGIN_BOTTOM = 45.0
 
-    def __init__(self, title: str = "Omiver Recommendation Report"):
+    def __init__(
+        self,
+        title: str = "Omiver Recommendation Report",
+        running_header: str = "OMIVER PRECISION HEALTH - PERSONALIZED RECOMMENDATIONS",
+    ):
         self.title = title
+        self.running_header = running_header
         self.pages: List[List[str]] = []
         self.current_page_ops: List[str] = []
         self.y = self.PAGE_HEIGHT - self.MARGIN_TOP
@@ -43,7 +48,7 @@ class SimplePDFBuilder:
     def _draw_running_header(self):
         y = self.PAGE_HEIGHT - 30
         self.draw_rect(self.MARGIN_LEFT, y - 5, self.content_width, 1, fill_color=(0.85, 0.88, 0.90))
-        self.draw_text("OMIVER PRECISION HEALTH • PERSONALIZED RECOMMENDATIONS", 
+        self.draw_text(self.running_header,
                         self.MARGIN_LEFT, y, font="Helvetica-Bold", size=8, color=(0.4, 0.45, 0.5))
         self.y = self.PAGE_HEIGHT - self.MARGIN_TOP - 10
 
@@ -297,9 +302,10 @@ class SimplePDFBuilder:
                 color_to_use = (0.1, 0.15, 0.2) if c_idx == 0 else (0.25, 0.3, 0.35)
                 
                 # If status column, add badge-like styling
-                if "OPTIMAL" in lines[0] or "NORMAL" in lines[0]:
+                first_line = lines[0] if lines else ""
+                if "OPTIMAL" in first_line or "NORMAL" in first_line:
                     color_to_use = (0.08, 0.45, 0.2)
-                elif "HIGH" in lines[0] or "LOW" in lines[0]:
+                elif "HIGH" in first_line or "LOW" in first_line:
                     color_to_use = (0.75, 0.2, 0.15)
 
                 for line in lines:
@@ -633,35 +639,210 @@ def generate_recommendation_pdf(recommendation) -> bytes:
     return pdf.build()
 
 
+def _tone_palette(tone: str):
+    if tone == "spike":
+        return (0.99, 0.88, 0.88), (0.65, 0.16, 0.16)
+    if tone == "up":
+        return (0.86, 0.96, 0.90), (0.10, 0.42, 0.24)
+    if tone == "down":
+        return (0.99, 0.93, 0.82), (0.55, 0.30, 0.08)
+    return (0.91, 0.93, 0.96), (0.25, 0.31, 0.38)
+
+
+def _draw_delta_card(pdf: SimplePDFBuilder, delta: Dict[str, Any]):
+    """Render a single biomarker delta card with readings strip, trajectory badge, and significance."""
+    padding = 10.0
+    inner_w = pdf.content_width - (padding * 2)
+
+    name = delta.get("name") or "Biomarker"
+    subtitle = delta.get("subtitle") or ""
+    trajectory = delta.get("trajectory") or ""
+    tone = delta.get("tone") or "neutral"
+    readings = delta.get("readings") or []
+    significance = delta.get("significance") or ""
+
+    readings_str = "   |   ".join(f"{r['label']}: {r['value']}" for r in readings if r.get("value"))
+    reading_lines = pdf.wrap_text(readings_str, inner_w - 12, font="Helvetica", size=8.5) if readings_str else []
+    sig_lines = pdf.wrap_text(significance, inner_w, font="Helvetica", size=8.5) if significance else []
+
+    header_h = 26.0 if subtitle else 16.0
+    readings_h = (len(reading_lines) * 12.0 + 10.0) if reading_lines else 0.0
+    sig_h = (len(sig_lines) * 11.5 + 4.0) if sig_lines else 0.0
+    total_h = padding * 2 + header_h + readings_h + sig_h + 4.0
+
+    pdf.ensure_space(total_h + 8.0)
+    box_y = pdf.y - total_h
+    pdf.draw_rect(
+        pdf.MARGIN_LEFT,
+        box_y,
+        pdf.content_width,
+        total_h,
+        fill_color=(1.0, 1.0, 1.0),
+        stroke_color=(0.84, 0.88, 0.92),
+        line_width=0.75,
+    )
+
+    # Left accent bar colored by trajectory tone
+    badge_bg, badge_fg = _tone_palette(tone)
+    pdf.draw_rect(pdf.MARGIN_LEFT, box_y, 3.5, total_h, fill_color=badge_fg)
+
+    # Biomarker title & formula subtitle
+    curr_y = pdf.y - padding - 10.0
+    max_title_w = inner_w - 175.0 if trajectory else inner_w
+    title_lines = pdf.wrap_text(name, max_title_w, font="Helvetica-Bold", size=10.0)
+    pdf.draw_text(title_lines[0] if title_lines else name, pdf.MARGIN_LEFT + padding + 4, curr_y, font="Helvetica-Bold", size=10.0, color=(0.10, 0.20, 0.32))
+
+    # Trajectory pill on top-right
+    if trajectory:
+        pill_text = trajectory if len(trajectory) <= 34 else trajectory[:31] + "..."
+        pill_w = min(175.0, max(78.0, len(pill_text) * 4.7 + 14.0))
+        pill_x = pdf.PAGE_WIDTH - pdf.MARGIN_RIGHT - padding - pill_w
+        pdf.draw_rect(pill_x, curr_y - 4.0, pill_w, 15.0, fill_color=badge_bg)
+        pdf.draw_text(pill_text, pill_x + 7.0, curr_y, font="Helvetica-Bold", size=7.5, color=badge_fg)
+
+    if subtitle:
+        curr_y -= 12.0
+        sub_lines = pdf.wrap_text(subtitle, inner_w - 8, font="Helvetica-Oblique", size=8.0)
+        pdf.draw_text(sub_lines[0] if sub_lines else subtitle, pdf.MARGIN_LEFT + padding + 4, curr_y, font="Helvetica-Oblique", size=8.0, color=(0.40, 0.45, 0.52))
+
+    curr_y -= 10.0
+    if reading_lines:
+        strip_h = len(reading_lines) * 12.0 + 6.0
+        pdf.draw_rect(
+            pdf.MARGIN_LEFT + padding + 4,
+            curr_y - strip_h + 6.0,
+            inner_w - 4,
+            strip_h,
+            fill_color=(0.95, 0.97, 0.99),
+        )
+        line_y = curr_y - 4.0
+        for line in reading_lines:
+            pdf.draw_text(line, pdf.MARGIN_LEFT + padding + 10, line_y, font="Helvetica-Bold", size=8.2, color=(0.14, 0.25, 0.36))
+            line_y -= 12.0
+        curr_y -= strip_h + 6.0
+
+    if sig_lines:
+        for line in sig_lines:
+            pdf.draw_text(line, pdf.MARGIN_LEFT + padding + 4, curr_y, font="Helvetica", size=8.5, color=(0.20, 0.25, 0.30))
+            curr_y -= 11.5
+
+    pdf.y = box_y - 8.0
+
+
+def _draw_day_plan_card(pdf: SimplePDFBuilder, day: str, fields: List[Dict[str, str]]):
+    """Render a compact full-width daily card for Diet or Exercise schedules."""
+    padding = 9.0
+    label_col_w = 105.0
+    val_w = pdf.content_width - (padding * 2) - label_col_w - 10.0
+
+    wrapped_fields = []
+    body_h = 0.0
+    for field in fields:
+        lbl = field.get("label") or ""
+        val = field.get("value") or ""
+        val_lines = pdf.wrap_text(val, val_w, font="Helvetica", size=8.2) or [""]
+        wrapped_fields.append((lbl, val_lines))
+        body_h += max(13.0, len(val_lines) * 10.8 + 3.0)
+
+    header_h = 18.0
+    total_h = padding + header_h + body_h + padding
+    pdf.ensure_space(total_h + 6.0)
+
+    box_y = pdf.y - total_h
+    pdf.draw_rect(
+        pdf.MARGIN_LEFT,
+        box_y,
+        pdf.content_width,
+        total_h,
+        fill_color=(1.0, 1.0, 1.0),
+        stroke_color=(0.86, 0.89, 0.92),
+        line_width=0.6,
+    )
+    pdf.draw_rect(
+        pdf.MARGIN_LEFT,
+        pdf.y - header_h - 4.0,
+        pdf.content_width,
+        header_h + 4.0,
+        fill_color=(0.94, 0.97, 0.96),
+    )
+    pdf.draw_text(day.upper(), pdf.MARGIN_LEFT + padding, pdf.y - 15.0, font="Helvetica-Bold", size=8.8, color=(0.10, 0.35, 0.24))
+
+    curr_y = pdf.y - header_h - 14.0
+    for lbl, val_lines in wrapped_fields:
+        lbl_short = lbl if len(lbl) <= 22 else lbl[:19] + "..."
+        pdf.draw_text(f"{lbl_short}:", pdf.MARGIN_LEFT + padding, curr_y, font="Helvetica-Bold", size=8.0, color=(0.26, 0.32, 0.38))
+        line_y = curr_y
+        for line in val_lines:
+            pdf.draw_text(line, pdf.MARGIN_LEFT + padding + label_col_w, line_y, font="Helvetica", size=8.2, color=(0.16, 0.20, 0.25))
+            line_y -= 10.8
+        curr_y -= max(13.0, len(val_lines) * 10.8 + 3.0)
+
+    pdf.y = box_y - 7.0
+
+
 def generate_biomarker_report_pdf(report) -> bytes:
     """
-    Converts a BiomarkerReport instance into a clean PDF document.
+    Converts a BiomarkerReport instance into a structured, print-ready clinical PDF document.
     """
+    from api.biomarker_report_formatter import parse_biomarker_report_html
+
     client = report.client
     patient_name = f"{getattr(client, 'first_name', '')} {getattr(client, 'last_name', '')}".strip() or f"Client #{client.id}"
-    
-    title = f"Biomarker Report - {patient_name}"
-    pdf = SimplePDFBuilder(title=title)
+    parsed = parse_biomarker_report_html(report.report or "")
 
-    # Header
-    header_box_h = 75.0
-    pdf.draw_rect(pdf.MARGIN_LEFT, pdf.y - header_box_h, pdf.content_width, header_box_h, 
-                  fill_color=(0.12, 0.30, 0.45))
-    
-    pdf.draw_text("OMIVER BIOMARKER REPORT", pdf.MARGIN_LEFT + 16, pdf.y - 24, 
-                  font="Helvetica-Bold", size=16, color=(1.0, 1.0, 1.0))
-    pdf.draw_text("DELTA ANALYSIS & METABOLOMIC INTERVENTION", pdf.MARGIN_LEFT + 16, pdf.y - 42, 
-                  font="Helvetica", size=10, color=(0.88, 0.92, 0.98))
-    
+    title = f"Biomarker Delta Report - {patient_name}"
+    pdf = SimplePDFBuilder(
+        title=title,
+        running_header="OMIVER PRECISION HEALTH - BIOMARKER DELTA REPORT",
+    )
+
+    # Header banner
+    header_box_h = 72.0
+    pdf.draw_rect(
+        pdf.MARGIN_LEFT,
+        pdf.y - header_box_h,
+        pdf.content_width,
+        header_box_h,
+        fill_color=(0.10, 0.26, 0.42),
+    )
+    pdf.draw_text(
+        "OMIVER BIOMARKER DELTA REPORT",
+        pdf.MARGIN_LEFT + 16,
+        pdf.y - 24,
+        font="Helvetica-Bold",
+        size=15,
+        color=(1.0, 1.0, 1.0),
+    )
+    subtitle_text = parsed.get("title") or "Biomarker Delta Analysis & Intervention Report"
+    pdf.draw_text(
+        subtitle_text[:68],
+        pdf.MARGIN_LEFT + 16,
+        pdf.y - 42,
+        font="Helvetica",
+        size=9.5,
+        color=(0.86, 0.92, 0.98),
+    )
+
     created_str = report.created_at.strftime("%B %d, %Y") if report.created_at else datetime.now().strftime("%B %d, %Y")
-    pdf.draw_text(f"Report ID: RPT-{report.primary_id:05d}", pdf.PAGE_WIDTH - pdf.MARGIN_RIGHT - 140, pdf.y - 24, 
-                  font="Helvetica-Bold", size=9, color=(1.0, 1.0, 1.0))
-    pdf.draw_text(f"Date: {created_str}", pdf.PAGE_WIDTH - pdf.MARGIN_RIGHT - 140, pdf.y - 40, 
-                  font="Helvetica", size=8.5, color=(0.88, 0.92, 0.98))
+    pdf.draw_text(
+        f"Report ID: RPT-{report.primary_id:05d}",
+        pdf.PAGE_WIDTH - pdf.MARGIN_RIGHT - 135,
+        pdf.y - 24,
+        font="Helvetica-Bold",
+        size=8.8,
+        color=(1.0, 1.0, 1.0),
+    )
+    pdf.draw_text(
+        f"Date: {created_str}",
+        pdf.PAGE_WIDTH - pdf.MARGIN_RIGHT - 135,
+        pdf.y - 40,
+        font="Helvetica",
+        size=8.3,
+        color=(0.86, 0.92, 0.98),
+    )
+    pdf.y -= (header_box_h + 14)
 
-    pdf.y -= (header_box_h + 16)
-
-    # Patient info
+    # Patient metadata card
     profile_items = [
         ("Patient Name", patient_name),
         ("Email / Client ID", f"{client.email} (ID: {client.id})"),
@@ -669,34 +850,65 @@ def generate_biomarker_report_pdf(report) -> bytes:
     ]
     pdf.add_card("Report Metadata", profile_items)
 
-    # Parse HTML text content into readable sections
-    raw_html = report.report or ""
-    # Strip basic HTML tags and preserve structure
-    cleaned = re.sub(r"<style[\s\S]*?</style>", "", raw_html)
-    cleaned = re.sub(r"<script[\s\S]*?</script>", "", raw_html)
-    
-    # Extract headers and paragraphs
-    sections = re.findall(r"<(h[1-3]|p|li|td)[^>]*>(.*?)</\1>", cleaned, flags=re.DOTALL | re.IGNORECASE)
-    
-    if sections:
-        pdf.add_section_header("Report Analysis & Findings", icon_text="📋")
-        for tag, content in sections:
-            tag = tag.lower()
-            text = re.sub(r"<[^>]+>", "", content).strip()
-            text = text.replace("&nbsp;", " ").replace("&Delta;", "Delta").replace("&rarr;", "->").replace("&darr;", "-").replace("&amp;", "&")
-            if not text:
-                continue
-            if tag in ["h1", "h2"]:
-                pdf.add_section_header(text)
-            elif tag == "h3":
-                pdf.add_paragraph(text, font="Helvetica-Bold", size=10, color=(0.1, 0.25, 0.35))
-            elif tag == "li":
-                pdf.add_bullet(text)
-            else:
-                pdf.add_paragraph(text, size=9)
-    else:
-        pdf.add_section_header("Summary Report Content")
-        plain_text = re.sub(r"<[^>]+>", " ", raw_html)
-        pdf.add_paragraph(plain_text)
+    # 1. Testing Timeline
+    if parsed["timeline"]:
+        pdf.add_section_header("Testing Timeline")
+        for item in parsed["timeline"]:
+            line = f"{item['label']}: {item['detail']}" if item.get("label") else item.get("detail", "")
+            if line:
+                pdf.add_bullet(line, bullet_char="-")
+        pdf.y -= 4
+
+    # 2. Biomarker Delta Analysis cards
+    if parsed["deltas"]:
+        pdf.add_section_header(
+            "Biomarker Delta Analysis",
+            badge_text=f"{len(parsed['deltas'])} BIOMARKERS",
+            badge_color=(0.12, 0.35, 0.52),
+        )
+        for delta in parsed["deltas"]:
+            _draw_delta_card(pdf, delta)
+
+    # 3. Metabolomics Research Insights
+    if parsed["insights_intro"] or parsed["insights"]:
+        pdf.add_section_header(parsed.get("insights_title") or "Insights from Metabolomics Research")
+        for intro in parsed["insights_intro"]:
+            pdf.add_paragraph(intro, font="Helvetica-Oblique", size=9.0, color=(0.25, 0.30, 0.36))
+        for item in parsed["insights"]:
+            line = f"{item['label']}: {item['detail']}" if item.get("label") else item.get("detail", "")
+            if line:
+                pdf.add_bullet(line, bullet_char="*")
+        pdf.y -= 4
+
+    # 4. Diet & Exercise Plan sections
+    for section in parsed["plan_sections"]:
+        pdf.add_section_header(section.get("title") or "Intervention Plan")
+        if section.get("rationale"):
+            pdf.add_paragraph(section["rationale"], font="Helvetica-Oblique", size=8.8, color=(0.28, 0.34, 0.40))
+        for row in section.get("rows", []):
+            _draw_day_plan_card(pdf, row.get("day") or "Day", row.get("fields") or [])
+
+    # 5. Summary / plain-text fallback
+    if parsed["summary_paragraphs"]:
+        if not any((parsed["timeline"], parsed["deltas"], parsed["insights"], parsed["plan_sections"])):
+            pdf.add_section_header("Summary Report Content")
+        for para in parsed["summary_paragraphs"]:
+            pdf.add_paragraph(para, size=9.2, color=(0.18, 0.22, 0.28))
+
+    # Footer disclaimer
+    pdf.ensure_space(34)
+    pdf.y -= 6
+    disclaimer = (
+        "CLINICAL DISCLAIMER: This metabolomic delta analysis report is provided for informational and wellness "
+        "purposes only and does not constitute a medical diagnosis or prescription. Consult a qualified clinician "
+        "before making major dietary, supplement, or exercise changes."
+    )
+    disc_lines = pdf.wrap_text(disclaimer, pdf.content_width - 12, font="Helvetica-Oblique", size=6.8)
+    box_h = len(disc_lines) * 8.5 + 10.0
+    pdf.draw_rect(pdf.MARGIN_LEFT, pdf.y - box_h, pdf.content_width, box_h, fill_color=(0.96, 0.97, 0.98))
+    curr_ly = pdf.y - 10.0
+    for line in disc_lines:
+        pdf.draw_text(line, pdf.MARGIN_LEFT + 6, curr_ly, font="Helvetica-Oblique", size=6.8, color=(0.45, 0.50, 0.55))
+        curr_ly -= 8.5
 
     return pdf.build()

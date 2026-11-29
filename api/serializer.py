@@ -671,9 +671,15 @@ class BiomarkerResultSerializer(serializers.ModelSerializer):
 
 
 class BiomarkerReportSerializer(serializers.ModelSerializer):
+    parsed_report = serializers.SerializerMethodField()
+
     class Meta:
         model = BiomarkerReport
-        fields = ["primary_id", "report", "created_at", "client", "test_ids"]
+        fields = ["primary_id", "report", "parsed_report", "created_at", "client", "test_ids"]
+
+    def get_parsed_report(self, obj):
+        from api.biomarker_report_formatter import parse_biomarker_report_html
+        return parse_biomarker_report_html(obj.report or "")
 
 
 class BiomarkerTestSerializer(serializers.ModelSerializer):
