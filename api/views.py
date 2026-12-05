@@ -744,7 +744,7 @@ def get_provider_patients(request):
 
     patients = (
         provider.referred_patients
-        .prefetch_related("biomarker_tests", "orders")
+        .prefetch_related("biomarker_tests", "orders", "diet_logs", "exercise_logs", "mealplan_set")
         .order_by("-created_at")
     )
     return Response(ProviderPatientSerializer(patients, many=True).data, status.HTTP_200_OK)

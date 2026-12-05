@@ -1,10 +1,76 @@
 import uuid
 
+from django.contrib.auth.models import User
+from django.utils import timezone
 from rest_framework import serializers
 
 from core.models import *
 
-from django.contrib.auth.models import User
+
+def _serialize_log_history(qs, limit=10):
+    items = list(qs)[:limit]
+    return [
+        {
+            "id": entry.id,
+            "recall": entry.recall,
+            "recorded_at": entry.created_at,
+        }
+        for entry in items
+    ]
+
+
+def _compute_weekly_adherence(client):
+    empty = {
+        "has_schedule": False,
+        "meals_completed": 0,
+        "meals_total": 0,
+        "adherence_pct": 0,
+        "target_calories": None,
+    }
+    plans = sorted(
+        list(client.mealplan_set.all()),
+        key=lambda mp: (getattr(mp, "created_at", None) or getattr(mp, "timestamp", None) or timezone.now(), mp.id),
+        reverse=True,
+    )
+    weekly_ws = None
+    for mp in plans[:10]:
+        ws = getattr(mp, "weekly_schedule", None)
+        if isinstance(ws, dict) and isinstance(ws.get("days"), list) and ws.get("days"):
+            weekly_ws = ws
+            break
+    if weekly_ws is None:
+        return empty
+
+    year, week, _ = timezone.now().isocalendar()
+    week_key = f"{year}-W{week:02d}"
+    completions_root = weekly_ws.get("completions")
+    week_completions = completions_root.get(week_key) if isinstance(completions_root, dict) else {}
+    if not isinstance(week_completions, dict):
+        week_completions = {}
+
+    meals_total = 0
+    meals_completed = 0
+    for day_obj in weekly_ws.get("days") or []:
+        if not isinstance(day_obj, dict):
+            continue
+        for meal in day_obj.get("meals") or []:
+            if not isinstance(meal, dict):
+                continue
+            meals_total += 1
+            mid = meal.get("id") or ""
+            if mid and week_completions.get(mid):
+                meals_completed += 1
+
+    goals = weekly_ws.get("dashboard_goals")
+    target_calories = goals.get("target_calories") if isinstance(goals, dict) else None
+    adherence_pct = round((meals_completed / meals_total) * 100) if meals_total else 0
+    return {
+        "has_schedule": meals_total > 0,
+        "meals_completed": meals_completed,
+        "meals_total": meals_total,
+        "adherence_pct": adherence_pct,
+        "target_calories": target_calories,
+    }
 
 
 class ClientSerializer(serializers.ModelSerializer):
@@ -68,12 +134,16 @@ class ClientSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        latest_diet_log = instance.diet_logs.first()
-        latest_exercise_log = instance.exercise_logs.first()
-        data["dietary_recall"] = latest_diet_log.recall if latest_diet_log else ""
-        data["exercise_recall"] = latest_exercise_log.recall if latest_exercise_log else ""
-        data["dietary_recall_created_at"] = latest_diet_log.recorded_at if latest_diet_log else None
-        data["exercise_recall_created_at"] = latest_exercise_log.recorded_at if latest_exercise_log else None
+        diet_history = _serialize_log_history(instance.diet_logs.all())
+        exercise_history = _serialize_log_history(instance.exercise_logs.all())
+        latest_diet_log = diet_history[0] if diet_history else None
+        latest_exercise_log = exercise_history[0] if exercise_history else None
+        data["dietary_recall"] = latest_diet_log["recall"] if latest_diet_log else ""
+        data["exercise_recall"] = latest_exercise_log["recall"] if latest_exercise_log else ""
+        data["dietary_recall_created_at"] = latest_diet_log["recorded_at"] if latest_diet_log else None
+        data["exercise_recall_created_at"] = latest_exercise_log["recorded_at"] if latest_exercise_log else None
+        data["diet_logs"] = diet_history
+        data["exercise_logs"] = exercise_history
         
         # Map collection_finished_at from the active order's KitCollection, or fallback to latest assignment
         latest_assignment = instance.kit_barcode_assignments.order_by("-created_at").first()
@@ -777,6 +847,9 @@ class ProviderPatientSerializer(serializers.ModelSerializer):
     exercise_recall = serializers.SerializerMethodField()
     dietary_recall_created_at = serializers.SerializerMethodField()
     exercise_recall_created_at = serializers.SerializerMethodField()
+    diet_logs = serializers.SerializerMethodField()
+    exercise_logs = serializers.SerializerMethodField()
+    weekly_adherence = serializers.SerializerMethodField()
 
     class Meta:
         model = Client
@@ -797,6 +870,9 @@ class ProviderPatientSerializer(serializers.ModelSerializer):
             "exercise_recall",
             "dietary_recall_created_at",
             "exercise_recall_created_at",
+            "diet_logs",
+            "exercise_logs",
+            "weekly_adherence",
             "dietary_typicality",
             "dietary_preference_mode",
             "preferred_cuisines",
@@ -822,20 +898,29 @@ class ProviderPatientSerializer(serializers.ModelSerializer):
         return obj.orders.count()
 
     def get_dietary_recall(self, obj):
-        latest_diet_log = obj.diet_logs.first()
-        return latest_diet_log.recall if latest_diet_log else ""
+        items = list(obj.diet_logs.all())[:1]
+        return items[0].recall if items else ""
 
     def get_exercise_recall(self, obj):
-        latest_exercise_log = obj.exercise_logs.first()
-        return latest_exercise_log.recall if latest_exercise_log else ""
+        items = list(obj.exercise_logs.all())[:1]
+        return items[0].recall if items else ""
 
     def get_dietary_recall_created_at(self, obj):
-        latest_diet_log = obj.diet_logs.first()
-        return latest_diet_log.recorded_at if latest_diet_log else None
+        items = list(obj.diet_logs.all())[:1]
+        return items[0].recorded_at if items else None
 
     def get_exercise_recall_created_at(self, obj):
-        latest_exercise_log = obj.exercise_logs.first()
-        return latest_exercise_log.recorded_at if latest_exercise_log else None
+        items = list(obj.exercise_logs.all())[:1]
+        return items[0].recorded_at if items else None
+
+    def get_diet_logs(self, obj):
+        return _serialize_log_history(obj.diet_logs.all())
+
+    def get_exercise_logs(self, obj):
+        return _serialize_log_history(obj.exercise_logs.all())
+
+    def get_weekly_adherence(self, obj):
+        return _compute_weekly_adherence(obj)
 
 
 class ShippingAddressSerializer(serializers.ModelSerializer):
