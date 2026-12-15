@@ -1,0 +1,20 @@
+<ol class="demo-stepper" aria-label="Demo walkthrough progress">
+  <li class="{% if active_step > 1 %}is-done{% elif active_step == 1 %}is-active{% endif %}">
+    <a href="/demo/welcome"><span class="demo-stepper__num">1</span><span>Overview</span></a>
+  </li>
+  <li class="{% if active_step > 2 %}is-done{% elif active_step == 2 %}is-active{% endif %}">
+    <a href="/login"><span class="demo-stepper__num">2</span><span>Demo Access</span></a>
+  </li>
+  <li class="{% if active_step > 3 %}is-done{% elif active_step == 3 %}is-active{% endif %}">
+    <a href="/demo/select"><span class="demo-stepper__num">3</span><span>Select Profile</span></a>
+  </li>
+  <li class="{% if active_step > 4 %}is-done{% elif active_step == 4 %}is-active{% endif %}">
+    <span class="demo-stepper__num">4</span><span>Client Profile</span>
+  </li>
+  <li class="{% if active_step > 5 %}is-done{% elif active_step == 5 %}is-active{% endif %}">
+    <a href="/demo/process"><span class="demo-stepper__num">5</span><span>Lab Process</span></a>
+  </li>
+  <li class="{% if active_step == 6 %}is-active{% endif %}">
+    <span class="demo-stepper__num">6</span><span>Dashboard</span>
+  </li>
+</ol>

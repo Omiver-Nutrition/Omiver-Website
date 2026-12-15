@@ -1,14 +1,47 @@
-{% extends 'base.html' %}
+{% extends 'core/base.html' %}
 {% load static %}
 
-{% block styles %}
-  <link rel="stylesheet" href="{% static '/demo/index/style.css' %}" />
+{% block title %}Omiver - Interactive Demo{% endblock %}
+
+{% block inner_styles %}
+<link rel="stylesheet" href="{% static 'demo/demo.css' %}" />
 {% endblock %}
 
-{% block content %}
-  <img src="{% static 'white_logo.svg' %}" alt="Omiver Logo" />
-  <a href="/demo/welcome" id="start_button">
-    <p>Start Now</p>
-    <img src="{% static '/right_caret.svg' %}" />
-  </a>
+{% block inner_content %}
+<section class="hero" aria-labelledby="demo-hero-heading">
+  <div class="wrap">
+    <div>
+      <span class="demo-eyebrow">Interactive Product Demo</span>
+      <h1 id="demo-hero-heading">Explore how Omiver turns biomarkers into personalized regimens</h1>
+      <p class="lede">Walk through our end-to-end wellness platform using sample athlete and wellness profiles—from intake and at-home blood spot analysis to tailored nutrition and exercise reporting.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="/demo/welcome" id="start_button">Start Demo {% include 'core/icon.html' with name='arrow' %}</a>
+        <a class="btn btn-secondary" href="/information">How Omiver Works</a>
+      </div>
+    </div>
+    <div class="split-media framed">
+      <img src="{% static 'core/site/platform.webp' %}" width="1556" height="1358" fetchpriority="high"
+        alt="The Omiver app showing a client dashboard with health score and reports alongside a provider patient list" />
+    </div>
+  </div>
+</section>
+
+<section class="benefits-row" aria-label="What this demo includes">
+  <div class="wrap">
+    <ul class="benefits" role="list">
+      <li class="benefit" data-reveal style="--i:0">
+        <span class="tick">{% include 'core/icon.html' with name='check' %}</span>
+        <p>Compare 3 pre-built client profiles with goals, food logs, and weekly exercise routines</p>
+      </li>
+      <li class="benefit" data-reveal style="--i:1">
+        <span class="tick">{% include 'core/icon.html' with name='check' %}</span>
+        <p>Follow the 6-step dry-blood spot collection, laboratory profiling, and quality review pipeline</p>
+      </li>
+      <li class="benefit" data-reveal style="--i:2">
+        <span class="tick">{% include 'core/icon.html' with name='check' %}</span>
+        <p>Preview how biomarker trends translate into dynamic nutrition and fitness plans</p>
+      </li>
+    </ul>
+  </div>
+</section>
 {% endblock %}

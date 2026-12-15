@@ -1,77 +1,95 @@
-{% extends 'demo/welcome_title_block_layout.html' %}
+{% extends 'core/base.html' %}
 {% load static %}
 
-{% block inner_inner_styles %}
-  <link rel="stylesheet" href="{% static 'demo/process/style.css' %}" />
-{% endblock %}
+{% block title %}Omiver Demo - Sample Processing &amp; Data Analysis{% endblock %}
 
-{% block title %}
-  Sample Processing and Data Analysis Process
-{% endblock %}
-
-{% block subtitle %}
-  We follow a structured process for sample preparation, processing, and data analysis.
+{% block inner_styles %}
+<link rel="stylesheet" href="{% static 'demo/demo.css' %}" />
 {% endblock %}
 
 {% block inner_content %}
-  <div id="diagram">
-    <div class="process-step" style="--border-color:#9C836C">
-      <div class="process-img-container">
-        <img class="process-img" src="{% static '/demo/process/sample_collection.svg' %}" />
-      </div>
-      <div class="process-info">
-        <h3>Sample Collection</h3>
-        <p>Omiver’s sample collection kit will include a dry-blood spot kit. This kit will include all the materials and packaging for adequate whole-blood sample collection.</p>
-      </div>
+<section class="demo-page" aria-labelledby="process-heading">
+  <div class="wrap">
+    {% include 'demo/_stepper.html' with active_step=5 %}
+
+    <div class="demo-head">
+      <span class="demo-eyebrow">End-to-End Lab Pipeline</span>
+      <h1 id="process-heading">Sample Processing and Data Analysis</h1>
+      <p>We follow a structured six-step process for at-home sample collection, molecular biomarker detection, model analysis, and clinician-reviewed reporting.</p>
     </div>
-    <div class="process-step" style="--border-color:#D27644">
-      <div class="process-img-container">
-        <img class="process-img" src="{% static '/demo/process/sample_shipment.svg' %}" />
-      </div>
-      <div class="process-info">
-        <h3>Sample Shipment</h3>
-        <p>The collection kit will include labels designed for shipment to our laboratory facility. Once the client has collected their sample, they can simply reattach the label to the packaging and place it in the mail!</p>
-      </div>
-    </div>
-    <div class="process-step" style="--border-color:#88A9C3">
-      <div class="process-img-container">
-        <img class="process-img" src="{% static '/demo/process/biomarker_detection.svg' %}" />
-      </div>
-      <div class="process-info">
-        <h3>Biomarker Detection</h3>
-        <p>After our laboratory receives the client’s samples, our panel will detect and analyze 100+ crucial biomarkers that impact their diet, fitness, and performance goals.</p>
-      </div>
-    </div>
-    <div class="process-step" style="--border-color:#A29794">
-      <div class="process-img-container">
-        <img class="process-img" src="{% static '/demo/process/data_analysis.svg' %}" />
-      </div>
-      <div class="process-info">
-        <h3>Data Analysis</h3>
-        <p>We then input the client’s biomarker test results and profile into our proprietary model to generate personalized fitness regimens and diet plans. These recommendations will be based on the client’s unique performance goals and needs.</p>
-      </div>
-    </div>
-    <div class="process-step" style="--border-color:#DC6874">
-      <div class="process-img-container">
-        <img class="process-img" src="{% static '/demo/process/quality_control.svg' %}" />
-      </div>
-      <div class="process-info">
-        <h3>Quality Control</h3>
-        <p>Our in-house experts will review the plans and verify the quality and accuracy of our recommendations to ensure they cater to your client’s needs.</p>
-      </div>
-    </div>
-    <div class="process-step" style="--border-color:#67997D">
-      <div class="process-img-container">
-        <img class="process-img" src="{% static '/demo/process/platform_reporting.svg' %}" />
-      </div>
-      <div class="process-info">
-        <h3>Platform Reporting</h3>
-        <p>Our platform will include full details of all your clients for easy monitoring and feedback reporting.</p>
-      </div>
+
+    <ol class="demo-process-grid" id="diagram">
+      <li class="demo-process-card">
+        <div class="demo-process-card__head">
+          <span class="demo-process-num">01</span>
+          <span class="demo-process-icon">
+            <img src="{% static 'demo/process/sample_collection.svg' %}" alt="" aria-hidden="true" />
+          </span>
+        </div>
+        <h2>Sample Collection</h2>
+        <p>Omiver's sample collection kit includes a dry-blood spot kit with all the materials and packaging needed for clean whole-blood sample collection at home.</p>
+      </li>
+
+      <li class="demo-process-card">
+        <div class="demo-process-card__head">
+          <span class="demo-process-num">02</span>
+          <span class="demo-process-icon">
+            <img src="{% static 'demo/process/sample_shipment.svg' %}" alt="" aria-hidden="true" />
+          </span>
+        </div>
+        <h2>Sample Shipment</h2>
+        <p>The collection kit includes prepaid return labels addressed to our partner laboratory facility. Once the client collects their sample, they attach the label and drop it in the mail.</p>
+      </li>
+
+      <li class="demo-process-card">
+        <div class="demo-process-card__head">
+          <span class="demo-process-num">03</span>
+          <span class="demo-process-icon">
+            <img src="{% static 'demo/process/biomarker_detection.svg' %}" alt="" aria-hidden="true" />
+          </span>
+        </div>
+        <h2>Biomarker Detection</h2>
+        <p>After our laboratory partner receives the sample, the panel detects and analyzes 100+ molecular markers linked to nutrition, metabolism, fitness, and recovery.</p>
+      </li>
+
+      <li class="demo-process-card">
+        <div class="demo-process-card__head">
+          <span class="demo-process-num">04</span>
+          <span class="demo-process-icon">
+            <img src="{% static 'demo/process/data_analysis.svg' %}" alt="" aria-hidden="true" />
+          </span>
+        </div>
+        <h2>Data Analysis</h2>
+        <p>We combine the client's biomarker results and lifestyle intake in our proprietary model to generate personalized fitness regimens and diet plans tailored to their goals.</p>
+      </li>
+
+      <li class="demo-process-card">
+        <div class="demo-process-card__head">
+          <span class="demo-process-num">05</span>
+          <span class="demo-process-icon">
+            <img src="{% static 'demo/process/quality_control.svg' %}" alt="" aria-hidden="true" />
+          </span>
+        </div>
+        <h2>Quality Control</h2>
+        <p>Our in-house specialists review the generated plans and verify the quality and accuracy of recommendations before sharing them with you and your client.</p>
+      </li>
+
+      <li class="demo-process-card">
+        <div class="demo-process-card__head">
+          <span class="demo-process-num">06</span>
+          <span class="demo-process-icon">
+            <img src="{% static 'demo/process/platform_reporting.svg' %}" alt="" aria-hidden="true" />
+          </span>
+        </div>
+        <h2>Platform Reporting</h2>
+        <p>Our platform surfaces full biomarker breakdowns, personalized regimens, and progress tracking for all of your clients in one place.</p>
+      </li>
+    </ol>
+
+    <div class="demo-actions">
+      <a class="btn btn-secondary" href="/demo/profile_detail/{{ request.session.profile_id|default:0 }}">Back to Profile</a>
+      <a class="btn btn-primary" href="/dashboard/profile/{{ request.session.profile_id|default:0 }}">Open Platform Dashboard {% include 'core/icon.html' with name='arrow' %}</a>
     </div>
   </div>
-  <a href="/dashboard/profile/{{ request.session.profile_id}}">
-    Continue
-    <img src="{% static '/next_arrow.svg' %}" />
-  </a>
+</section>
 {% endblock %}

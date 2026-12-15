@@ -147,8 +147,8 @@ Scope: every surface served by `omiver-website`. The colour values deliberately 
 |---|---|---|
 | Public pages: home, `/information`, header/footer, contact, `/terms`, `/privacy` | `core/templates/core/`, `core/static/core/` | **Clear Clinic**, implemented |
 | Provider portal `/dashboard/` (clients, profile, plans, support, settings, chatbot) | `dashboard/`, `components/` | **Legacy**, migrating to Clear Clinic |
-| Product walkthrough `/demo/` | `demo/` | **Legacy**, migrating to Clear Clinic |
-| Login and register | `core/templates/core/login.html`, `register.html` (extend `demo/two_column_layout.html`), `core/static/core/login/` | **Legacy**, migrating to Clear Clinic |
+| Product walkthrough `/demo/` & demo gate `/login` | `demo/`, `core/templates/core/login.html` | **Clear Clinic**, implemented |
+| Legacy register | `core/templates/core/register.html` (extends `demo/two_column_layout.html`), `core/static/core/login/` | **Legacy**, migrating to Clear Clinic |
 
 Legacy surfaces inherit `templates/base.html` (Open Sans from Google Fonts, `static/style.css`), don't read the `:root` tokens, and hard-code every value. They are written down below as an inventory of known debt so nobody copies them by mistake. They are not a second system.
 

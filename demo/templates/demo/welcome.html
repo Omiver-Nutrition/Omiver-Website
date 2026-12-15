@@ -1,29 +1,50 @@
-{% extends 'demo/two_column_layout.html' %}
+{% extends 'core/base.html' %}
 {% load static %}
 
-{% block inner_inner_styles %}
-  <link rel="stylesheet" href="{% static 'demo/welcome/style.css' %}" />
+{% block title %}Omiver Demo - {{ page.heading }}{% endblock %}
+
+{% block inner_styles %}
+<link rel="stylesheet" href="{% static 'demo/demo.css' %}" />
 {% endblock %}
 
-{% block left_content %}
-  <img class="athlete-pic" src="{% static page.photo_url %}" alt="{{ page.photo_alt }}" />
-{% endblock %}
+{% block inner_content %}
+<section class="demo-page" aria-labelledby="welcome-heading">
+  <div class="wrap">
+    {% include 'demo/_stepper.html' with active_step=1 %}
 
-{% block back_button_attrs %}
-  hx-get="{% url 'welcome_page' prev_index %}" hx-target="#content" hx-select="#content > *" hx-swap="innerHTML"
-{% endblock %}
+    <div class="demo-welcome-card">
+      <div class="split">
+        <div class="demo-welcome-media">
+          <img src="{% static page.photo_url %}" alt="{{ page.photo_alt }}" />
+        </div>
 
-{% block right_content %}
-  <span>
-    <div class="title">Welcome to</div>
-    <img src="{% static 'green_logo.svg' %}" alt="Omiver Logo" />
-  </span>
+        <div class="demo-welcome-copy">
+          <span class="demo-eyebrow">Step {{ step_number }} of {{ total_steps }} · Product Overview</span>
+          <div class="demo-slide-dots" aria-hidden="true">
+            {% for i in step_indices %}
+              <span class="demo-slide-dot {% if i == current_index %}is-active{% endif %}"></span>
+            {% endfor %}
+          </div>
 
-  <span>
-    <img class="cartoon-img" src="{% static page.cartoon_url %}" alt="{{ page.cartoon_alt }}" />
+          <h1 id="welcome-heading">{{ page.heading }}</h1>
+          <p class="description">{{ page.description }}</p>
 
-    <h2>{{ page.heading }}</h2>
-    <p class="description">{{ page.description }}</p>
-  </span>
-  <button id="next-button" hx-get="{% url 'welcome_page' next_index %}" hx-target="#content" hx-select="#content > *" hx-swap="innerHTML"><img src="{% static 'next_arrow.svg' %}" /></button>
+          <div class="demo-actions demo-actions--start">
+            {% if current_index == 0 %}
+              <a class="btn btn-secondary" href="/demo/" id="back-button">Back</a>
+            {% else %}
+              <a class="btn btn-secondary" href="{% url 'welcome_page' prev_index %}" id="back-button">Back</a>
+            {% endif %}
+
+            {% if is_last_step %}
+              <a class="btn btn-primary" href="/login" id="next-button">Continue to Demo Access {% include 'core/icon.html' with name='arrow' %}</a>
+            {% else %}
+              <a class="btn btn-primary" href="{% url 'welcome_page' next_index %}" id="next-button">Next {% include 'core/icon.html' with name='arrow' %}</a>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 {% endblock %}

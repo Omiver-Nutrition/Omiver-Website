@@ -8,7 +8,7 @@
     </button>
     <nav class="site-nav" id="site-nav" aria-label="Primary" data-nav>
       <a href="/information"{% if request.path == '/information' %} aria-current="page"{% endif %}>How Omiver Works</a>
-      <a href="/demo">Demo</a>
+      <a href="/demo"{% if '/demo' in request.path %} aria-current="page"{% endif %}>Demo</a>
       <a href="/app/login">Login</a>
       <a class="btn btn-primary btn-sm" href="/app/register">Create Account</a>
     </nav>

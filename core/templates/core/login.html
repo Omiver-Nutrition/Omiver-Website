@@ -1,46 +1,53 @@
-{% extends 'demo/two_column_layout.html' %}
+{% extends 'core/base.html' %}
 {% load static %}
 {% load component_tags %}
 
+{% block title %}Omiver Demo - Access{% endblock %}
 
-{% block inner_inner_styles %}
-  <link rel="stylesheet" href="{% static 'core/login/style.css' %}" />
+{% block inner_styles %}
+<link rel="stylesheet" href="{% static 'demo/demo.css' %}" />
 {% endblock %}
 
-{% block left_content %}
-  <img class="athlete-pic" src="{% static 'core/login/athlete.png' %}" alt="An athlete running into the sunset" />
-{% endblock %}
+{% block inner_content %}
+<section class="demo-page" aria-labelledby="demo-login-heading">
+  <div class="wrap">
+    {% include 'demo/_stepper.html' with active_step=2 %}
 
+    <div class="demo-login-card">
+      <div class="split">
+        <div class="demo-welcome-media">
+          <img src="{% static 'core/login/athlete.png' %}" alt="An athlete running into the sunset" />
+        </div>
 
-{% block back_button_attrs %}
-  href="{% url 'welcome_default_page' %}"
-{% endblock %}
+        <div class="demo-welcome-copy">
+          <span class="demo-eyebrow">Interactive Demo Access</span>
+          <h1 id="demo-login-heading">Try our demo</h1>
+          <p>Enter your Omiver demo access code to unlock the three sample client profiles and explore the reporting platform.</p>
 
+          {% if messages %}
+            <ul class="demo-login-messages" role="alert">
+              {% for message in messages %}
+                <li class="error-message">{{ message }}</li>
+              {% endfor %}
+            </ul>
+          {% endif %}
 
-{% block right_content %}
-  <p class="section-title">Try our demo</p>
-  <img class="logo" src="{% static 'green_logo.svg' %}" alt="Omiver Logo" />
+          <form method="POST" class="demo-login-form">
+            {% csrf_token %}
+            <div class="field">
+              <label for="login_code">Demo access code</label>
+              <input type="text" name="login_code" id="login_code" placeholder="Enter access code..." autocomplete="off" required />
+            </div>
+            <div class="demo-actions demo-actions--start" style="margin-top: 4px;">
+              <a class="btn btn-secondary" href="{% url 'welcome_default_page' %}">Back</a>
+              <button class="btn btn-primary" type="submit">Continue to Profiles {% include 'core/icon.html' with name='arrow' %}</button>
+            </div>
+          </form>
 
-
-  {% if messages %}
-    <ul>
-      {% for message in messages %}
-        <li class="error-message">{{ message }}</li>
-      {% endfor %}
-    </ul>
-  {% endif %}
-
-  <form method="POST">
-    {% csrf_token %}
-    <span class="inputs">
-      <!-- <input type="text" name="username" id="username" placeholder="Email" required /> -->
-      <input type="text" name="login_code" id="login_code" placeholder="Code" required />
-    </span>
-    <button class="action-button login-button" type="submit">Login <img src="{% static 'next_arrow.svg' %}" /></button>
-    <!-- <h3 id="or-text"><span>OR</span></h3> -->
-  </form>
-  <!-- <a class="action-button" href="/app/register">Create Account <img src="{% static 'next_arrow.svg' %}" /></a> -->
-
-  {% component "demo_modal" / %}
-
+          {% component "demo_modal" / %}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 {% endblock %}

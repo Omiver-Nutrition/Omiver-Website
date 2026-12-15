@@ -1,109 +1,125 @@
-{% extends 'demo/welcome_title_block_layout.html' %}
+{% extends 'core/base.html' %}
 {% load static %}
 
-{% block inner_inner_styles %}
-  <link rel="stylesheet" href="{% static 'demo/profile_detail/style.css' %}" />
-  
-  <style>
-    #content {
-      background-color: {{ colour }};
-    }
-  </style>
-{% endblock %}
+{% block title %}Omiver Demo - {{ name }}'s Profile{% endblock %}
 
-{% block title %}
-  You selected {{ name }}'s Profile
-{% endblock %}
-{% block subtitle %}
-  The profile details are generated based on the client's specific goal and lifestyle information inputted by you
+{% block inner_styles %}
+<link rel="stylesheet" href="{% static 'demo/demo.css' %}" />
 {% endblock %}
 
 {% block inner_content %}
-  <div class="container">
-    <div class="section-block img-block">
-      <img class="user-photo" src="{% static 'demo/select/' %}{{ name }}.png" />
+<section class="demo-page" aria-labelledby="profile-heading">
+  <div class="wrap">
+    {% include 'demo/_stepper.html' with active_step=4 %}
+
+    <div class="demo-head">
+      <span class="demo-eyebrow">Selected Sample Profile</span>
+      <h1 id="profile-heading">{{ name }}'s Profile</h1>
+      <p>These profile details are assembled from the client's specific goals, dietary preferences, and lifestyle intake.</p>
     </div>
-    <div class="user-info section-block">
-      <div class="section-pii info-block">
-        <span>
-          <h4>{{ name }}</h4>
-          <p>Age: {{ age }}</p>
-        </span>
-      </div>
-      <div class="ethnicity-block info-block">
-        <h4>Ethnicity</h4>
-        <p>{{ ethnicity }}</p>
-      </div>
-      <div class="bio-sex-block info-block">
-        <h4>Biological Sex</h4>
-        <p>{{ sex }}</p>
-      </div>
-      <div class="height-block info-block">
-        <h4>Height</h4>
-        <p>{{ height }}</p>
-      </div>
-      <div class="weight-block info-block">
-        <h4>Weight</h4>
-        <p>{{ weight }}</p>
-      </div>
-      
-      <div class="user-sport info-block">
-        <h4>Allergies</h4>
-        <p>{{ allergies }}</p>
-      </div>
-      <div class="user-sport info-block">
-        <h4>Sport:</h4>
-        <p>{{ sport }}</p>
+
+    <div class="demo-detail-hero">
+      <img class="demo-detail-avatar" src="{% static 'demo/select/' %}{{ name }}.png" alt="{{ name }}" />
+      <div>
+        <div class="demo-detail-hero__top">
+          <h2>{{ name }}</h2>
+          <span class="demo-sport-chip">{{ sport }}</span>
+        </div>
+
+        <dl class="demo-vitals-grid">
+          <div class="demo-vital">
+            <dt>Age</dt>
+            <dd>{{ age }} years</dd>
+          </div>
+          <div class="demo-vital">
+            <dt>Biological Sex</dt>
+            <dd>{{ sex }}</dd>
+          </div>
+          <div class="demo-vital">
+            <dt>Height</dt>
+            <dd>{{ height }}</dd>
+          </div>
+          <div class="demo-vital">
+            <dt>Weight</dt>
+            <dd>{{ weight }}</dd>
+          </div>
+          <div class="demo-vital">
+            <dt>Ethnicity</dt>
+            <dd>{{ ethnicity }}</dd>
+          </div>
+          <div class="demo-vital">
+            <dt>Allergies</dt>
+            <dd>{{ allergies }}</dd>
+          </div>
+        </dl>
       </div>
     </div>
-    <div class="section-block">
-      <span class="section-title">
-        <img src="{% static 'demo/profile_detail/fitness_goal.svg' %}" />
-        <h3>Fitness Goal</h3>
-      </span>
-      <div class="info-block">
+
+    <div class="demo-detail-grid">
+      <div class="demo-panel-card">
+        <div class="demo-card-title">
+          <span class="demo-card-title__icon">
+            <img src="{% static 'demo/profile_detail/fitness_goal.svg' %}" alt="" aria-hidden="true" />
+          </span>
+          <h3>Fitness Goal</h3>
+        </div>
+        <p>{{ goal.fitness }}</p>
+      </div>
+
+      <div class="demo-panel-card">
+        <div class="demo-card-title">
+          <span class="demo-card-title__icon">
+            <img src="{% static 'demo/profile_detail/nutrition_goal.svg' %}" alt="" aria-hidden="true" />
+          </span>
+          <h3>Nutrition Goal</h3>
+        </div>
         <p>{{ goal.nutrition }}</p>
       </div>
-    </div>
-    <div class="section-block">
-      <span class="section-title">
-        <img src="{% static 'demo/profile_detail/nutrition_goal.svg' %}" />
-        <h3>Nutrition Goal</h3>
-      </span>
-      <div class="info-block">
-        <p>{{ goal.nutrition }}</p>
+
+      <div class="demo-list-card">
+        <div class="demo-card-title">
+          <span class="demo-card-title__icon">
+            <img src="{% static 'demo/profile_detail/weekly_exercise.svg' %}" alt="" aria-hidden="true" />
+          </span>
+          <h3>Weekly Exercise Routine</h3>
+        </div>
+        <ul class="demo-kv-list">
+          {% for day, routine in weekly_routine.items %}
+            <li>
+              <strong>{{ day }}</strong>
+              <p>{{ routine }}</p>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+
+      <div class="demo-list-card">
+        <div class="demo-card-title">
+          <span class="demo-card-title__icon">
+            <img src="{% static 'demo/profile_detail/food_log.svg' %}" alt="" aria-hidden="true" />
+          </span>
+          <h3>Daily Food Log</h3>
+        </div>
+        <ul class="demo-kv-list">
+          {% for time, food in food_log.items %}
+            <li>
+              <strong>{{ time }}</strong>
+              <p>{{ food }}</p>
+            </li>
+          {% endfor %}
+        </ul>
       </div>
     </div>
-    <div class="weekly-exercise-section section-block">
-      <span class="section-title">
-        <img src="{% static 'demo/profile_detail/weekly_exercise.svg' %}" />
-        <h3>Weekly Exercise Routine</h3>
-      </span>
-      {% for day, routine in weekly_routine.items %}
-        <div class="info-block">
-          <h4>{{ day }}:</h4>
-          <p>{{ routine }}</p>
-        </div>
-      {% endfor %}
+
+    <div class="demo-callout" id="disclaimer-block">
+      {% include 'core/icon.html' with name='alert' %}
+      <p>Please note: After a client profile has been created, Omiver's proprietary biomarker sample collection kit is shipped directly to you to begin the sample collection process.</p>
     </div>
-    <div class="food-log-section section-block">
-      <span class="section-title">
-        <img src="{% static 'demo/profile_detail/food_log.svg' %}" />
-        <h3>Daily Food Log</h3>
-      </span>
-      {% for time, food in food_log.items %}
-        <div class="info-block">
-          <h4>{{ time }}:</h4>
-          <p>{{ food }}</p>
-        </div>
-      {% endfor %}
-    </div>
-    <div id="disclaimer-block">
-      <p>Please note: After a client profile has been created, Omiver’s proprietary biomarker sample collection kit will be shipped directly to you. This begins our sample collection process!</p>
+
+    <div class="demo-actions">
+      <a class="btn btn-secondary" href="/demo/select">Choose Another Profile</a>
+      <a class="btn btn-primary" href="/demo/process">Continue to Lab Process {% include 'core/icon.html' with name='arrow' %}</a>
     </div>
   </div>
-  <a href="/demo/process">
-    Continue
-    <img src="{% static '/next_arrow.svg' %}" />
-  </a>
+</section>
 {% endblock %}
