@@ -1,3 +1,5 @@
+from pathlib import Path
+from django.conf import settings
 from django.test import TestCase
 from django.utils import timezone
 from core.models import Client, BiomarkerTest, BiomarkerReport
@@ -65,3 +67,18 @@ class LegalEntityCopyTests(TestCase):
                 body.lower(),
                 msg=f"{path} still mentions Omiver Nutrition",
             )
+
+
+class ParagraphTypographyConsistencyTests(TestCase):
+    def test_public_site_paragraphs_share_uniform_body_font_size(self):
+        base = Path(settings.BASE_DIR) / "core" / "static" / "core"
+        site_css = (base / "site.css").read_text(encoding="utf-8")
+        legal_css = (base / "legal" / "style.css").read_text(encoding="utf-8")
+
+        self.assertIn("--fs-lede: var(--fs-body);", site_css)
+        self.assertIn(".benefit p { font-size: var(--fs-body);", site_css)
+        self.assertIn(".hero .lede { margin-top: 24px; font-size: var(--fs-body);", site_css)
+        self.assertIn(".split-copy .lede { margin-top: 18px; font-size: var(--fs-body);", site_css)
+        self.assertIn(".platform .lede { margin: 18px auto 0; font-size: var(--fs-body);", site_css)
+        self.assertNotIn(".legal-tldr-card p {\n  font-size: var(--fs-small);", legal_css)
+        self.assertIn(".legal-callout-card p { font-size: var(--fs-body);", legal_css)

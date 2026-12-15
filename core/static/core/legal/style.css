@@ -56,9 +56,9 @@
 }
 
 .legal-tldr-card p {
-  font-size: var(--fs-small);
+  font-size: var(--fs-body);
   color: var(--ink-2);
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .legal-layout {
@@ -127,7 +127,7 @@
 
 .legal-callout-card h4 { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 1.0625rem; font-weight: 650; margin-bottom: 8px; }
 .legal-callout-card h4 .icon { color: #7d4e06; }
-.legal-callout-card p { font-size: var(--fs-small); color: var(--ink-2); line-height: 1.6; margin-bottom: 0; }
+.legal-callout-card p { font-size: var(--fs-body); color: var(--ink-2); line-height: 1.6; margin-bottom: 0; }
 
 @media (max-width: 900px) {
   .legal-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; }
