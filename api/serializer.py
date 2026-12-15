@@ -850,6 +850,7 @@ class ProviderPatientSerializer(serializers.ModelSerializer):
     diet_logs = serializers.SerializerMethodField()
     exercise_logs = serializers.SerializerMethodField()
     weekly_adherence = serializers.SerializerMethodField()
+    notes_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Client
@@ -885,6 +886,7 @@ class ProviderPatientSerializer(serializers.ModelSerializer):
             "created_at",
             "latest_test_date",
             "total_orders",
+            "notes_count",
         ]
 
     def get_full_name(self, obj):
@@ -921,6 +923,43 @@ class ProviderPatientSerializer(serializers.ModelSerializer):
 
     def get_weekly_adherence(self, obj):
         return _compute_weekly_adherence(obj)
+
+    def get_notes_count(self, obj):
+        return sum(
+            1 for note in obj.clinical_notes.all()
+            if obj.referred_by_id is None or note.provider_id == obj.referred_by_id
+        )
+
+
+class ProviderNoteSerializer(serializers.ModelSerializer):
+    patient_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProviderNote
+        fields = [
+            "id",
+            "provider",
+            "patient",
+            "patient_name",
+            "title",
+            "content",
+            "category",
+            "pinned",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "provider", "patient_name", "created_at", "updated_at"]
+
+    def get_patient_name(self, obj):
+        if not obj.patient:
+            return None
+        return f"{obj.patient.first_name} {obj.patient.last_name}".strip() or obj.patient.email
+
+    def validate_content(self, value):
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise serializers.ValidationError("Note content cannot be empty.")
+        return cleaned
 
 
 class ShippingAddressSerializer(serializers.ModelSerializer):

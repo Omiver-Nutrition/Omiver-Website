@@ -892,3 +892,48 @@ class TemporaryPassword(models.Model):
     def __str__(self):
         return f"TemporaryPassword for user {self.user_id}"
 
+
+class ProviderNote(models.Model):
+    """Encrypted clinical or general notes taken by a provider on the provider dashboard."""
+
+    CATEGORY_CHOICES = [
+        ("GENERAL", "General"),
+        ("FOLLOW_UP", "Follow-up"),
+        ("NUTRITION", "Nutrition"),
+        ("BIOMARKERS", "Biomarkers"),
+    ]
+
+    provider = models.ForeignKey(
+        Client,
+        on_delete=models.CASCADE,
+        related_name="authored_notes",
+    )
+    patient = models.ForeignKey(
+        Client,
+        on_delete=models.CASCADE,
+        related_name="clinical_notes",
+        null=True,
+        blank=True,
+    )
+    title = EncryptedCharField(max_length=255, blank=True)
+    content = EncryptedTextField()
+    category = models.CharField(
+        max_length=32,
+        choices=CATEGORY_CHOICES,
+        default="GENERAL",
+    )
+    pinned = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-pinned", "-updated_at", "-id"]
+        indexes = [
+            models.Index(fields=["provider", "-pinned", "-updated_at"], name="core_provnote_provider_idx"),
+            models.Index(fields=["provider", "patient"], name="core_provnote_patient_idx"),
+        ]
+
+    def __str__(self):
+        target = f"patient {self.patient_id}" if self.patient_id else "general"
+        return f"ProviderNote {self.id} by {self.provider_id} ({target})"
+

@@ -67,6 +67,8 @@ urlpatterns = [
     # provider
     path("provider/referral-link", views.get_referral_link, name="get_referral_link"),
     path("provider/patients", views.get_provider_patients, name="get_provider_patients"),
+    path("provider/notes", views.provider_notes_collection, name="provider_notes_collection"),
+    path("provider/notes/<int:pk>", views.provider_note_detail, name="provider_note_detail"),
     # recommendations & AI draft workflow
     path("recommendations", views.get_recommendations, name="get_recommendations"),
     path("recommendations/<int:pk>/pdf", views.download_recommendation_pdf, name="download_recommendation_pdf"),

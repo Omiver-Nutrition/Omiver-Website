@@ -49,7 +49,7 @@ from .serializer import (
     BiomarkerSerializer, BiomarkerResultSerializer,
     BiomarkerReportSerializer,
     BiomarkerTestSerializer, BiomarkerTestDetailSerializer,
-    ClientPaymentHistorySerializer, ProviderPatientSerializer,
+    ClientPaymentHistorySerializer, ProviderPatientSerializer, ProviderNoteSerializer,
     ShippingAddressSerializer, RecommendationSerializer, KitCollectionSerializer,
     NotificationSerializer,
 )
@@ -60,7 +60,7 @@ from core.models import (
     PaymentInfo, BillingAddress, Purchase, ShippingInfo,
     ShippingAddress,
     Biomarker, BiomarkerTest, BiomarkerResult, BiomarkerReport,
-    Membership, Recommendation, KitCollection, Notification, TemporaryPassword,
+    Membership, Recommendation, KitCollection, Notification, TemporaryPassword, ProviderNote,
 )
 from .barcode_manager import (
     BarcodeManager,
@@ -744,10 +744,137 @@ def get_provider_patients(request):
 
     patients = (
         provider.referred_patients
-        .prefetch_related("biomarker_tests", "orders", "diet_logs", "exercise_logs", "mealplan_set")
+        .prefetch_related(
+            "biomarker_tests",
+            "orders",
+            "diet_logs",
+            "exercise_logs",
+            "mealplan_set",
+            "clinical_notes",
+        )
         .order_by("-created_at")
     )
     return Response(ProviderPatientSerializer(patients, many=True).data, status.HTTP_200_OK)
+
+
+def _resolve_provider_note_patient(provider, raw_patient_id):
+    if raw_patient_id in (None, ""):
+        return None, None
+    try:
+        pid = int(raw_patient_id)
+    except (TypeError, ValueError):
+        return None, Response({"error": "Invalid patient_id"}, status=status.HTTP_400_BAD_REQUEST)
+    patient = provider.referred_patients.filter(id=pid).first()
+    if not patient:
+        return None, Response({"error": "Patient not found"}, status=status.HTTP_404_NOT_FOUND)
+    return patient, None
+
+
+@extend_schema(
+    summary="List or create provider clinical notes",
+    description=(
+        "GET returns notes authored by the authenticated provider (pinned first, newest updated first), "
+        "with optional patient_id ('general' or patient ID), category, and q search filters. "
+        "POST creates a new encrypted general or patient-linked clinical note."
+    ),
+    responses={200: ProviderNoteSerializer(many=True), 201: ProviderNoteSerializer},
+    tags=["Provider"],
+)
+@api_view(["GET", "POST"])
+def provider_notes_collection(request):
+    provider = resolve_client(request)
+    if not provider or provider.type != "PROVIDER":
+        return Response({"error": "Provider access required"}, status=status.HTTP_403_FORBIDDEN)
+
+    if request.method == "GET":
+        qs = ProviderNote.objects.filter(provider=provider).select_related("patient")
+        patient_param = (request.GET.get("patient_id") or "").strip()
+        if patient_param:
+            if patient_param.lower() == "general":
+                qs = qs.filter(patient__isnull=True)
+            else:
+                patient, err = _resolve_provider_note_patient(provider, patient_param)
+                if err:
+                    return err
+                qs = qs.filter(patient=patient)
+
+        category_param = (request.GET.get("category") or "").strip().upper()
+        if category_param:
+            valid_categories = {choice[0] for choice in ProviderNote.CATEGORY_CHOICES}
+            if category_param not in valid_categories:
+                return Response({"error": "Invalid category"}, status=status.HTTP_400_BAD_REQUEST)
+            qs = qs.filter(category=category_param)
+
+        notes = list(qs)
+        q = (request.GET.get("q") or "").strip().lower()
+        if q:
+            def _matches(note):
+                patient_name = (
+                    f"{note.patient.first_name} {note.patient.last_name} {note.patient.email}"
+                    if note.patient else "general"
+                )
+                haystack = f"{note.title or ''} {note.content or ''} {patient_name}".lower()
+                return q in haystack
+
+            notes = [note for note in notes if _matches(note)]
+
+        return Response(ProviderNoteSerializer(notes, many=True).data, status=status.HTTP_200_OK)
+
+    # POST
+    data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+    raw_patient_id = data.pop("patient_id", data.get("patient"))
+    patient, err = _resolve_provider_note_patient(provider, raw_patient_id)
+    if err:
+        return err
+    data["patient"] = patient.id if patient else None
+    if "title" in data and isinstance(data["title"], str):
+        data["title"] = data["title"].strip()
+
+    serializer = ProviderNoteSerializer(data=data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    note = serializer.save(provider=provider, patient=patient)
+    return Response(ProviderNoteSerializer(note).data, status=status.HTTP_201_CREATED)
+
+
+@extend_schema(
+    summary="Update or delete a provider clinical note",
+    description="PATCH updates fields on a note authored by the authenticated provider; DELETE removes it.",
+    responses={200: ProviderNoteSerializer, 204: None},
+    tags=["Provider"],
+)
+@api_view(["PATCH", "DELETE"])
+def provider_note_detail(request, pk):
+    provider = resolve_client(request)
+    if not provider or provider.type != "PROVIDER":
+        return Response({"error": "Provider access required"}, status=status.HTTP_403_FORBIDDEN)
+
+    note = ProviderNote.objects.select_related("patient").filter(id=pk, provider=provider).first()
+    if not note:
+        return Response({"error": "Note not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.method == "DELETE":
+        note.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+    patient_specified = "patient_id" in data or "patient" in data
+    patient_obj = note.patient
+    if patient_specified:
+        raw_patient_id = data.pop("patient_id", data.get("patient"))
+        patient_obj, err = _resolve_provider_note_patient(provider, raw_patient_id)
+        if err:
+            return err
+        data["patient"] = patient_obj.id if patient_obj else None
+
+    if "title" in data and isinstance(data["title"], str):
+        data["title"] = data["title"].strip()
+
+    serializer = ProviderNoteSerializer(note, data=data, partial=True)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    updated = serializer.save(patient=patient_obj if patient_specified else note.patient)
+    return Response(ProviderNoteSerializer(updated).data, status=status.HTTP_200_OK)
 
 
 @extend_schema(
