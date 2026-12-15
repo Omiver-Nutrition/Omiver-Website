@@ -1,13 +1,25 @@
 (function () {
-    const buttons = document.querySelectorAll(".DEMO-ACTION")
-    buttons.forEach(button => {
-        button.addEventListener("click", () => {
-            document.getElementById("modal").style.display = "block";
+    document.addEventListener("click", (event) => {
+        const modal = document.getElementById("modal");
+        if (!modal) return;
 
-        })
-    })
+        if (event.target && event.target.closest && event.target.closest(".DEMO-ACTION")) {
+            modal.style.display = "block";
+            return;
+        }
 
-    document.getElementById("close-modal-btn").onclick = () => {
-        document.getElementById("modal").style.display = "none";
-    }
+        if (
+            event.target === modal ||
+            (event.target && event.target.closest && event.target.closest("#close-modal-btn"))
+        ) {
+            modal.style.display = "none";
+        }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            const modal = document.getElementById("modal");
+            if (modal) modal.style.display = "none";
+        }
+    });
 })();

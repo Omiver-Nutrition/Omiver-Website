@@ -1,52 +1,41 @@
 {% load static %}
 
-<div id="info-block">
-    <span class="sub-info-blocks">
-        <div class="description-info-block">
-            <h4>Support</h4>
-            <p>Here you can contact our support team, get assistance, and resolve your questions</p>
-        </div>
-        <img class="cartoon" src="{% static 'dashboard/support/cartoon.svg' %}" />
-    </span>
-    <span class="sub-info-blocks">
-        <div class="ticket-info-block">
-            <img src="{% static 'dashboard/support/last_ticket.svg' %}" />
-            <span>
-            <h4>Last Ticket</h4>
-            <p>Aug 05, 2025</p>
-            </span>
-        </div>
-        <div class="ticket-info-block">
-            <img src="{% static 'dashboard/support/current_ticket.svg' %}" />
-            <span>
-            <h4>Current Ticket</h4>
-            <p>Sep 05, 2025</p>
-            </span>
-        </div>
-    </span>
-</div>
+<section class="dash-banner">
+  <div class="dash-banner__copy">
+    <h2>Support Inbox</h2>
+    <p>Contact our care and technical teams, review past responses, and track kit or platform inquiries.</p>
+  </div>
+  <div class="dash-banner__stats">
+    <div class="dash-stat-pill">
+      <span class="dash-stat-pill__label">Last Ticket</span>
+      <span class="dash-stat-pill__val">Aug 05, 2025</span>
+    </div>
+    <div class="dash-stat-pill">
+      <span class="dash-stat-pill__label">Open Tickets</span>
+      <span class="dash-stat-pill__val">{{ tickets|length }}</span>
+    </div>
+  </div>
+</section>
 
-<div class="ticket-block">
-<div id="tickets-list">
+<div class="dash-support-grid">
+  <div class="dash-ticket-list" id="tickets-list">
     {% for ticket in tickets %}
-    <div class="ticket-preview" hx-get="{% url 'ticket_detail_partial' ticket.pk %}" hx-target="#ticket-detail" hx-swapp="innerHTML">
-        <h5 class="ticket-title">{{ ticket.title }}</h5>
-        <p class="ticket-email">{{ ticket.email }}</p>
-        <p class="ticket-body-preview">{{ ticket.snippet }}</p>
-    </div>
+      <button
+        type="button"
+        class="dash-ticket-item"
+        hx-get="{% url 'ticket_detail_partial' ticket.pk %}"
+        hx-target="#ticket-detail"
+        hx-swap="innerHTML"
+        onclick="document.querySelectorAll('.dash-ticket-item').forEach(el => el.classList.remove('is-selected')); this.classList.add('is-selected');"
+      >
+        <h4>{{ ticket.title }}</h4>
+        <p class="dash-ticket-item__meta">{{ ticket.email }}</p>
+        <p class="dash-ticket-item__snippet">{{ ticket.snippet }}</p>
+      </button>
     {% endfor %}
-</div>
-<div id="ticket-detail">
-    <div id="ticket-detail-placeholder">
-    <p>Select a ticket to read</p>
-    </div>
-</div>
-</div>
+  </div>
 
-<div id="ticket-modal">
-  <div id="ticket-modal-body">
-    <span id="ticket-close-modal-btn">&times;</span>
-    <div id="ticket-modal-content">
-    </div>
+  <div class="dash-ticket-reader" id="ticket-detail">
+    <p style="margin: 0; color: var(--ink-3);">Select a ticket from the list to view the full conversation.</p>
   </div>
 </div>

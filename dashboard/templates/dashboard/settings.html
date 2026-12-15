@@ -1,13 +1,7 @@
 {% extends 'dashboard/base.html' %}
-{% load static %}
 
-{% block inner_styles %}
-  <link id="page-specific-css" hx-swap-oob="true" rel="stylesheet" href="{% static 'dashboard/settings/style.css' %}" />
-{% endblock %}
-
-{% block header_title %}
-  <h1 id="header-title" hx-swap-oob="true">Settings</h1>
-{% endblock %}
+{% block title %}Omiver Demo - Settings{% endblock %}
+{% block header_title %}<h1 class="dash-topbar__title">Settings</h1>{% endblock %}
 
 {% block dashboard_content %}
   {% include 'dashboard/partials/settings.html' %}

@@ -1,28 +1,14 @@
-{% load static %}
-{% load component_tags %}
-
-<div id="ticket-header">
-  <div id="ticket-info">
-    <img class="profile-pic" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" />
-    <span>
-      <h4>{{ title }}</h4>
-      <p id="email-text">{{ email }}</p>
-    </span>
+<div class="dash-card__head" style="padding-bottom: 16px; border-bottom: 1px solid var(--line);">
+  <div>
+    <h3 class="dash-card__title" style="margin-bottom: 4px;">{{ title }}</h3>
+    <span style="font-size: var(--fs-small); color: var(--ink-2);">{{ email }}</span>
   </div>
-
-  <span id="ticket-status-box">
-    <p id="ticket-status">Solved</p>
-    {% component "ibutton"
-    img_url="/dashboard/support/garbage.svg" / %}
-  </span>
+  <span class="dash-chip dash-chip--optimal">Solved</span>
 </div>
 
-<div id="ticket-body">
-  <p id="ticket-description" style="white-space: pre-wrap;">{{ description }}
-    
-  <span id="input-wrapper">
-    <input id="reply-input" placeholder="Write..." type="text" />
-    <button id="reply-button" class="DEMO-ACTION"><img src="{% static 'dashboard/support/right_arrow.svg' %}" /></button>
-  </span>
-  </p>
+<p style="white-space: pre-wrap; margin: 0; font-size: var(--fs-body); line-height: 1.65; color: var(--ink-2);">{{ description }}</p>
+
+<div class="dash-ticket-reply">
+  <input id="reply-input" placeholder="Write a reply..." type="text" aria-label="Reply to ticket" />
+  <button id="reply-button" type="button" class="DEMO-ACTION btn btn-primary btn-sm">Send</button>
 </div>

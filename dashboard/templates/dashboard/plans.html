@@ -1,157 +1,93 @@
 {% extends 'dashboard/base.html' %}
 {% load static %}
-{% load component_tags %}
 
-{% block header_title %}<h1 id="header-title">Meal Plan</h1>{% endblock %}
+{% block title %}Omiver Demo - {{ name }} Plans{% endblock %}
+{% block header_title %}<h1 class="dash-topbar__title">Meal &amp; Training Plans</h1>{% endblock %}
 {% block header_actions %}
-    <button class="DEMO-ACTION pill-generator-button">
-        <div class="button-content">
-            <div class="medical-cross">
-                <div class="cross-horizontal"></div>
-                <div class="cross-vertical"></div>
-            </div>
-            <span class="pill-text">Plan Generation</span>
-        </div>
-    </button>
-{% endblock %}
-{% block inner_styles %}
-<link rel="stylesheet" href="{% static 'dashboard/plans/style.css' %}" />
+  <button type="button" class="DEMO-ACTION btn btn-secondary btn-sm">+ Generate Plan</button>
 {% endblock %}
 
 {% block dashboard_content %}
-<div id="info-block">
-    <div class="description-info-block">
-        <h4>Plans</h4>
-        <p>Here you can manage your tasks, set preferences, and updates.</p>
+<section class="dash-banner">
+  <div class="dash-banner__copy">
+    <h2>{{ name }}'s Weekly Regimen</h2>
+    <p>Adaptive training and nutrition recommendations aligned with current biomarker results and goals.</p>
+  </div>
+  <div class="dash-banner__stats">
+    <div class="dash-stat-pill">
+      <span class="dash-stat-pill__label">Last Update</span>
+      <span class="dash-stat-pill__val">Apr 20, 2025</span>
     </div>
-    <img class="cartoon" src="{% static 'dashboard/plans/banner.svg' %}" />
-    <div class="ticket-info-block">
-        <img src="{% static 'dashboard/plans/update.svg' %}" />
-        <span>
-            <h4>Last Update</h4>
-            <p>20 Apr, 2025 - 12:00 pm</p>
-        </span>
+    <div class="dash-stat-pill">
+      <span class="dash-stat-pill__label">Sport Focus</span>
+      <span class="dash-stat-pill__val">{{ sport }}</span>
     </div>
-    <div class="ticket-info-block">
-        <img src="{% static 'dashboard/plans/activity.svg' %}" />
-        <span>
-            <h4>Next Activity</h4>
-            <p>21 Apr, 2025 - Friday</p>
-        </span>
-    </div>
-</div>
+  </div>
+</section>
 
-<div class="container">
-    <h1>Recommended Weekly Training Plan</h1>
-    <div class="training-grid">
-        <!-- Header Row -->
-        <div class="primary-header"></div>
-        <div class="primary-header exercise-theme day-header">Monday</div>
-        <div class="primary-header exercise-theme day-header">Tuesday</div>
-        <div class="primary-header exercise-theme day-header">Wednesday</div>
-        <div class="primary-header exercise-theme day-header">Thursday</div>
-        <div class="primary-header exercise-theme day-header">Friday</div>
-        <div class="primary-header exercise-theme day-header">Saturday</div>
-        <div class="primary-header exercise-theme day-header">Sunday</div>
+<section class="dash-card" style="margin-bottom: 20px;" aria-labelledby="training-plan-heading">
+  <div class="dash-card__head">
+    <h2 class="dash-card__title" id="training-plan-heading">Recommended Weekly Training Plan</h2>
+    <span class="dash-chip">7-Day Schedule</span>
+  </div>
 
-        <!-- Icon Row -->
-        <div class="primary-header exercise-theme focus-header">Focus</div>
-        {% for day, routine in training_plan.items %}
-        <div class="icon-cell">
-            {% if routine.Focus == "Strength" %}
-                <img class="icon" src="{% static 'dashboard/plans/weight.svg' %}" />
-            {% endif %}
-            {% if routine.Focus == "Cardio" %}
-                <img class="icon" src="{% static 'dashboard/plans/cardio.svg' %}" />
-            {% endif %}
-            {% if routine.Focus == "Rest" %}
-                <img class="icon" src="{% static 'dashboard/plans/rest.svg' %}" />
-            {% endif %}
+  <div class="dash-plan-grid">
+    {% for day, routine in training_plan.items %}
+      <article class="dash-day-card">
+        <div class="dash-day-card__head">
+          <span class="dash-day-card__day">{{ day }}</span>
+          <span class="dash-chip {% if routine.Focus == 'Rest' %}dash-chip--muted{% else %}dash-chip--optimal{% endif %}">{{ routine.Focus }}</span>
         </div>
-        {% endfor %}
-        
-        <!-- Training Plan Row -->
-        <div class="primary-header exercise-theme">Training Plan</div>
+        <p class="dash-day-card__body">{{ routine.Plan }}</p>
+        <button type="button" class="DEMO-ACTION btn btn-secondary btn-sm" style="width: 100%; min-height: 36px;">Feedback</button>
+      </article>
+    {% endfor %}
+  </div>
+</section>
 
-        {% for day, routine in training_plan.items %}
-        <div class="plan-cell">
-            <div class="exercise">{{ routine.Plan}}</div>
-        </div>
-        {% endfor %}
-        
-        <!-- Feedback Row -->
-        <div class="feedback-cell"></div>
-        {% for _ in '1234567' %}
-        <div class="feedback-cell">
-            <div class="DEMO-ACTION feedback-btn">🔊 Feedback</div>
-        </div>
-        {% endfor %}
-    </div>
-</div>
+<section class="dash-card" aria-labelledby="meal-plan-heading">
+  <div class="dash-card__head">
+    <h2 class="dash-card__title" id="meal-plan-heading">Recommended Weekly Meal Plan</h2>
+    <span class="dash-chip">Daily Breakdown</span>
+  </div>
 
-<div class="spacer" style="height: 24px;"></div>
-<div class="horizontal-divider" style="height: 2px; background-color: #eee;"></div>
-<div class="spacer" style="height: 24px;"></div>
-
-<div class="container">
-    <h1>Recommended Weekly Meal Plan</h1>
-    <div class="training-grid">
-        <!-- Header Row -->
-        <div class="primary-header"></div>
-        {% comment %} <div class="primary-header meal-theme day-header">Monday</div>
-        <div class="primary-header meal-theme day-header">Tuesday</div>
-        <div class="primary-header meal-theme day-header">Wednesday</div>
-        <div class="primary-header meal-theme day-header">Thursday</div>
-        <div class="primary-header meal-theme day-header">Friday</div>
-        <div class="primary-header meal-theme day-header">Saturday</div>
-        <div class="primary-header meal-theme day-header">Sunday</div> {% endcomment %}
-
-        {% comment %} {% for time, meal in meal_plan.items %}
-        <!-- meal row -->
-        <div class="primary-header meal-theme focus-header">{{time}}</div>
-            {% for _ in '1234567' %}
-            <div class="plan-cell">
-                {{ meal }}
-            </div>
-            {% endfor %}
-        {% endfor %} {% endcomment %}
-
-        {% for day, meal in meal_plan.items %}
-        <div class="primary-header meal-theme focus-header">{{day}}</div>
-        {% endfor %}
-
-        <!-- Breakfast Row -->
-        <div class="primary-header meal-theme day-header">Breakfast</div>
-        {% for day, meals in meal_plan.items %}
-        <div class="plan-cell">{{ meals.Breakfast }}</div>
-        {% endfor %}
-
-        <!-- Lunch Row -->
-        <div class="primary-header meal-theme day-header">Lunch</div>
-        {% for day, meals in meal_plan.items %}
-        <div class="plan-cell">{{ meals.Lunch }}</div>
-        {% endfor %}
-
-        <!-- Dinner Row -->
-        <div class="primary-header meal-theme day-header">Dinner</div>
-        {% for day, meals in meal_plan.items %}
-        <div class="plan-cell">{{ meals.Dinner }}</div>
-        {% endfor %}
-
-        <!-- Snacks Row -->
-        <div class="primary-header meal-theme day-header">Snacks</div>
-        {% for day, meals in meal_plan.items %}
-        <div class="plan-cell">{{ meals.Snacks }}</div>
-        {% endfor %}
-        
-        <!-- Feedback Row -->
-        <div class="feedback-cell"></div>
-        {% for _ in '1234567' %}
-        <div class="feedback-cell">
-            <div class="DEMO-ACTION feedback-btn">🔊 Feedback</div>
-        </div>
-        {% endfor %}
-    </div>
-</div>
-{% component "demo_modal" / %}
+  <div class="dash-table-wrap">
+    <table class="dash-table">
+      <thead>
+        <tr>
+          <th>Meal</th>
+          {% for day, meals in meal_plan.items %}
+            <th>{{ day }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Breakfast</strong></td>
+          {% for day, meals in meal_plan.items %}
+            <td>{{ meals.Breakfast }}</td>
+          {% endfor %}
+        </tr>
+        <tr>
+          <td><strong>Lunch</strong></td>
+          {% for day, meals in meal_plan.items %}
+            <td>{{ meals.Lunch }}</td>
+          {% endfor %}
+        </tr>
+        <tr>
+          <td><strong>Dinner</strong></td>
+          {% for day, meals in meal_plan.items %}
+            <td>{{ meals.Dinner }}</td>
+          {% endfor %}
+        </tr>
+        <tr>
+          <td><strong>Snacks</strong></td>
+          {% for day, meals in meal_plan.items %}
+            <td>{{ meals.Snacks }}</td>
+          {% endfor %}
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

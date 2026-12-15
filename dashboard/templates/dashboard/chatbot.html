@@ -1,23 +1,15 @@
-
-
-<style>
-	.responsive-iframe {
-		width: 100%;
-		height: 80vh;
-		border: none;
-		display: block;
-		max-width: 100vw;
-		min-height: 1000px;
-	}
-	@media (max-width: 768) {
-		.responsive-iframe {
-			height: 60vh;
-			min-height: 800px;
-		}
-	}
-</style>
-<iframe
-	src="https://uiynyny-llama3rag.hf.space"
-	class="responsive-iframe"
-	allow="clipboard-write"
-></iframe>
+<section class="dash-card">
+  <div class="dash-card__head">
+    <div>
+      <h2 class="dash-card__title">Omiver AI Wellness Assistant</h2>
+      <p style="margin: 4px 0 0; font-size: var(--fs-small); color: var(--ink-2);">Ask general nutrition, biomarker, and wellness questions.</p>
+    </div>
+    <a class="btn btn-secondary btn-sm" href="/dashboard/profile/{{ active_uid|default:0 }}">Back to Overview</a>
+  </div>
+  <iframe
+    src="https://uiynyny-llama3rag.hf.space"
+    title="Omiver AI Wellness Assistant"
+    style="width: 100%; height: 74vh; min-height: 560px; border: 1px solid var(--line); border-radius: var(--r-md); display: block; background: var(--bg);"
+    allow="clipboard-write"
+  ></iframe>
+</section>

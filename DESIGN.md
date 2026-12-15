@@ -146,7 +146,7 @@ Scope: every surface served by `omiver-website`. The colour values deliberately 
 | Surface | Templates / CSS | Status |
 |---|---|---|
 | Public pages: home, `/information`, header/footer, contact, `/terms`, `/privacy` | `core/templates/core/`, `core/static/core/` | **Clear Clinic**, implemented |
-| Provider portal `/dashboard/` (clients, profile, plans, support, settings, chatbot) | `dashboard/`, `components/` | **Legacy**, migrating to Clear Clinic |
+| Provider portal `/dashboard/` (clients, profile, plans, support, settings, chatbot) | `dashboard/`, `components/` | **Clear Clinic**, implemented |
 | Product walkthrough `/demo/` & demo gate `/login` | `demo/`, `core/templates/core/login.html` | **Clear Clinic**, implemented |
 | Legacy register | `core/templates/core/register.html` (extends `demo/two_column_layout.html`), `core/static/core/login/` | **Legacy**, migrating to Clear Clinic |
 
