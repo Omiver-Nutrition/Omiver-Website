@@ -51,3 +51,17 @@ class BiomarkerModelTests(TestCase):
         self.assertEqual(report.test_ids, [test_run1.id, test_run2.id])
         self.assertIn("excellent vitamin D", report.report)
         self.assertIn(f"Report {report.primary_id}", str(report))
+
+
+class LegalEntityCopyTests(TestCase):
+    def test_public_pages_use_omiver_llc_not_omiver_nutrition(self):
+        for path in ("/", "/terms", "/privacy"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200, msg=f"Failed to load {path}")
+            body = response.content.decode("utf-8")
+            self.assertIn("Omiver, LLC", body, msg=f"{path} missing Omiver, LLC")
+            self.assertNotIn(
+                "omiver nutrition",
+                body.lower(),
+                msg=f"{path} still mentions Omiver Nutrition",
+            )
